@@ -67,9 +67,13 @@ export default function App() {
         method: "POST",
         body: form,
       });
-      const payload = (await response.json()) as UploadResult | ApiError;
+      const payload = (await response.json().catch(() => ({}))) as UploadResult | ApiError;
       if (!response.ok) {
-        throw new Error(("error" in payload && payload.error) || "Upload failed.");
+        const message = "error" in payload ? payload.error : undefined;
+        throw new Error(message || `Upload failed (${response.status}).`);
+      }
+      if (!("id" in payload) || !("filename" in payload) || !("size_bytes" in payload)) {
+        throw new Error("The API returned an invalid upload response.");
       }
       setResult(payload as UploadResult);
     } catch (uploadError) {

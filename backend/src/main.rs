@@ -255,4 +255,73 @@ mod tests {
             Err("the PDF exceeds the 25 MiB upload limit")
         );
     }
+
+    fn multipart_request(filename: &str, file_bytes: &[u8]) -> axum::http::Request<axum::body::Body> {
+        let boundary = "plandelta-test-boundary";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: application/pdf\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(file_bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/v1/drawings")
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(axum::body::Body::from(body))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn upload_endpoint_stores_pdf_and_returns_identifier() {
+        use tower::ServiceExt;
+
+        let upload_dir = std::env::temp_dir().join(format!("plandelta-{}", Uuid::new_v4()));
+        let app = build_app(AppState {
+            upload_dir: upload_dir.clone(),
+        });
+        let content = b"%PDF-1.7\nfixture";
+        let response = app
+            .oneshot(multipart_request("drawing.pdf", content))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["filename"], "drawing.pdf");
+        assert_eq!(payload["size_bytes"], content.len());
+        assert_eq!(payload["status"], "uploaded_unprocessed");
+
+        let id = payload["id"].as_str().unwrap();
+        let stored = tokio::fs::read(upload_dir.join(format!("{id}.pdf")))
+            .await
+            .unwrap();
+        assert_eq!(stored, content);
+        tokio::fs::remove_dir_all(upload_dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn upload_endpoint_rejects_non_pdf_content() {
+        use tower::ServiceExt;
+
+        let upload_dir = std::env::temp_dir().join(format!("plandelta-{}", Uuid::new_v4()));
+        let app = build_app(AppState {
+            upload_dir: upload_dir.clone(),
+        });
+        let response = app
+            .oneshot(multipart_request("drawing.pdf", b"not a PDF"))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(!upload_dir.exists());
+    }
+
 }

@@ -83,25 +83,19 @@ async fn upload_drawing(
 ) -> Result<(StatusCode, Json<UploadResponse>), ApiError> {
     let mut uploaded: Option<(String, axum::body::Bytes)> = None;
 
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|error| {
-            let status = error.status();
-            ApiError {
-                status,
-                message: if status == StatusCode::PAYLOAD_TOO_LARGE {
-                    "request exceeds the upload limit"
-                } else {
-                    "invalid multipart request"
-                },
-            }
-        })?
-    {
+    while let Some(field) = multipart.next_field().await.map_err(|error| {
+        let status = error.status();
+        ApiError {
+            status,
+            message: if status == StatusCode::PAYLOAD_TOO_LARGE {
+                "request exceeds the upload limit"
+            } else {
+                "invalid multipart request"
+            },
+        }
+    })? {
         if field.name() != Some("file") {
-            return Err(ApiError::bad_request(
-                "send one PDF in the 'file' field",
-            ));
+            return Err(ApiError::bad_request("send one PDF in the 'file' field"));
         }
         if uploaded.is_some() {
             return Err(ApiError::bad_request("send exactly one PDF file"));
@@ -111,20 +105,17 @@ async fn upload_drawing(
             .file_name()
             .ok_or_else(|| ApiError::bad_request("the file must have a filename"))?
             .to_owned();
-        let bytes = field
-            .bytes()
-            .await
-            .map_err(|error| {
-                let status = error.status();
-                ApiError {
-                    status,
-                    message: if status == StatusCode::PAYLOAD_TOO_LARGE {
-                        "request exceeds the upload limit"
-                    } else {
-                        "could not read uploaded file"
-                    },
-                }
-            })?;
+        let bytes = field.bytes().await.map_err(|error| {
+            let status = error.status();
+            ApiError {
+                status,
+                message: if status == StatusCode::PAYLOAD_TOO_LARGE {
+                    "request exceeds the upload limit"
+                } else {
+                    "could not read uploaded file"
+                },
+            }
+        })?;
 
         validate_pdf(&filename, &bytes).map_err(ApiError::bad_request)?;
         uploaded = Some((filename, bytes));
@@ -241,10 +232,7 @@ mod tests {
 
     #[test]
     fn rejects_empty_file() {
-        assert_eq!(
-            validate_pdf("plan.pdf", b""),
-            Err("the PDF file is empty")
-        );
+        assert_eq!(validate_pdf("plan.pdf", b""), Err("the PDF file is empty"));
     }
 
     #[test]

@@ -326,6 +326,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upload_endpoint_returns_413_for_oversized_pdf() {
+        use tower::ServiceExt;
+
+        let upload_dir = std::env::temp_dir().join(format!("plandelta-{}", Uuid::new_v4()));
+        tokio::fs::create_dir_all(&upload_dir).await.unwrap();
+        let app = build_app(AppState {
+            upload_dir: upload_dir.clone(),
+        });
+        let mut content = vec![b'x'; MAX_UPLOAD_BYTES + 1];
+        content[..5].copy_from_slice(b"%PDF-");
+        let response = app
+            .oneshot(multipart_request("large.pdf", &content))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(tokio::fs::read_dir(&upload_dir).await.unwrap().next_entry().await.unwrap(), None);
+        tokio::fs::remove_dir_all(upload_dir).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn health_endpoint_reports_ready() {
         use tower::ServiceExt;
 

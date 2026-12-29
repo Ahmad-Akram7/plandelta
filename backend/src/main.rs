@@ -112,6 +112,7 @@ async fn upload_drawing(
             .file_name()
             .ok_or_else(|| ApiError::bad_request("the file must have a filename"))?
             .to_owned();
+        // shortcut: buffers one 25 MiB upload; stream to disk before multi-user deployment.
         let bytes = field.bytes().await.map_err(|error| {
             let status = error.status();
             ApiError {

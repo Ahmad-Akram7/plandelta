@@ -292,7 +292,7 @@ mod tests {
         let stored = tokio::fs::read(upload_dir.join(format!("{id}.pdf")))
             .await
             .unwrap();
-        assert_eq!(stored, content);
+        assert_eq!(stored.as_slice(), content);
         tokio::fs::remove_dir_all(upload_dir).await.unwrap();
     }
 
@@ -311,6 +311,28 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert!(!upload_dir.exists());
+    }
+
+
+    #[tokio::test]
+    async fn health_endpoint_reports_ready() {
+        use tower::ServiceExt;
+
+        let upload_dir = std::env::temp_dir().join(format!("plandelta-{}", Uuid::new_v4()));
+        let app = build_app(AppState { upload_dir });
+        let request = axum::http::Request::builder()
+            .uri("/health")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["status"], "ok");
+        assert_eq!(payload["service"], "plandelta-backend");
     }
 
 }

@@ -23,11 +23,10 @@ fn intersection_over_union(a: Rect, b: Rect) -> u64 {
     let intersection = right.saturating_sub(left) * bottom.saturating_sub(top);
     let union = a.w * a.h + b.w * b.h - intersection;
 
-    if union == 0 {
-        0
-    } else {
-        intersection * 1_000_000 / union
-    }
+    intersection
+        .checked_mul(1_000_000)
+        .and_then(|scaled| scaled.checked_div(union))
+        .unwrap_or(0)
 }
 
 fn best_match_score(old_region: Rect, revised_regions: &[Rect]) -> u64 {
@@ -84,6 +83,17 @@ mod tests {
             h: 10,
         };
         assert_eq!(intersection_over_union(a, b), 0);
+    }
+
+    #[test]
+    fn zero_area_rectangles_have_zero_overlap() {
+        let empty = Rect {
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+        };
+        assert_eq!(intersection_over_union(empty, empty), 0);
     }
 
     #[test]

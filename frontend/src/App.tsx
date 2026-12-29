@@ -139,14 +139,18 @@ export default function App() {
           <span className="dropzone-hint">
             {file ? formatBytes(file.size) : "or click to browse your files"}
           </span>
-          <input
-            ref={inputRef}
-            className="visually-hidden"
-            type="file"
-            accept=".pdf,application/pdf"
-            onChange={(event) => selectFile(event.target.files?.[0])}
-          />
         </button>
+        <input
+          ref={inputRef}
+          className="visually-hidden"
+          type="file"
+          accept=".pdf,application/pdf"
+          aria-label="Select a PDF drawing"
+          onChange={(event) => {
+            selectFile(event.currentTarget.files?.[0]);
+            event.currentTarget.value = "";
+          }}
+        />
 
         {error && <p className="feedback error" role="alert">{error}</p>}
 

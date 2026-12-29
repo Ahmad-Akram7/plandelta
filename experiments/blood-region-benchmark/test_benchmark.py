@@ -25,7 +25,7 @@ class GeometryTests(unittest.TestCase):
         self.assertNotEqual(make_rect(17, 11), make_rect(17, 29))
 
     def test_benchmark_checksum_is_stable(self):
-        self.assertEqual(benchmark_score(), benchmark_score())
+        self.assertEqual(benchmark_score(), 244_074_480)
 
 
 if __name__ == "__main__":

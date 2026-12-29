@@ -89,11 +89,11 @@ def main() -> int:
         return worker()
     if args.runs < 3:
         parser.error("--runs must be at least 3 to report a useful median")
-    if args.rust_bin is None or not args.blood_bin.is_file():
+    if args.rust_bin is None or not args.rust_bin.is_file():
         parser.error("provide an existing compiled executable with --rust-bin")
 
     python_command = [sys.executable, str(Path(__file__).resolve()), "--worker"]
-    rust_command = [str(args.blood_bin.resolve())]
+    rust_command = [str(args.rust_bin.resolve())]
     python_times, python_checksum = timed_runs(python_command, args.runs)
     rust_times, rust_checksum = timed_runs(rust_command, args.runs)
 
@@ -104,11 +104,11 @@ def main() -> int:
 
     python_median = statistics.median(python_times)
     rust_median = statistics.median(rust_times)
-    speedup = python_median / blood_median if blood_median else float("inf")
+    speedup = python_median / rust_median if rust_median else float("inf")
     print("Correctness: PASS (matching checksums)")
     print(f"Checksum: {python_checksum}")
     print(f"Python median process time: {python_median * 1000:.3f} ms")
-    print(f"Rust median process time:  {blood_median * 1000:.3f} ms")
+    print(f"Rust median process time:  {rust_median * 1000:.3f} ms")
     print(f"Observed process-level speedup: {speedup:.2f}x")
     print("Note: timings include process startup; they are not isolated kernel timings.")
     return 0

@@ -23,3 +23,9 @@ jobs:
         run: cargo test --workspace
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run Python reference tests
+        run: python -m unittest discover -s experiments/rust-region-benchmark -p 'test_*.py' -v
+      - name: Build benchmark executable
+        run: cargo build --release -p plandelta-region-benchmark
+      - name: Verify Python and Rust benchmark checksums
+        run: python experiments/rust-region-benchmark/benchmark.py --rust-bin target/release/plandelta-region-benchmark

@@ -64,7 +64,7 @@ fn benchmark_score() -> u64 {
 
 pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let checksum = benchmark_score()
-    std.sys.Stdio.write_out("checksum=\${checksum}\n")?
+    std.sys.Stdio.write_out("checksum=${checksum}\n")?
     0
 }
 

@@ -86,7 +86,17 @@ async fn upload_drawing(
     while let Some(field) = multipart
         .next_field()
         .await
-        .map_err(|_| ApiError::bad_request("invalid multipart request"))?
+        .map_err(|error| {
+            let status = error.status();
+            ApiError {
+                status,
+                message: if status == StatusCode::PAYLOAD_TOO_LARGE {
+                    "request exceeds the upload limit"
+                } else {
+                    "invalid multipart request"
+                },
+            }
+        })?
     {
         if field.name() != Some("file") {
             return Err(ApiError::bad_request(
@@ -104,7 +114,17 @@ async fn upload_drawing(
         let bytes = field
             .bytes()
             .await
-            .map_err(|_| ApiError::bad_request("could not read uploaded file"))?;
+            .map_err(|error| {
+                let status = error.status();
+                ApiError {
+                    status,
+                    message: if status == StatusCode::PAYLOAD_TOO_LARGE {
+                        "request exceeds the upload limit"
+                    } else {
+                        "could not read uploaded file"
+                    },
+                }
+            })?;
 
         validate_pdf(&filename, &bytes).map_err(ApiError::bad_request)?;
         uploaded = Some((filename, bytes));

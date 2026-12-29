@@ -1,5 +1,0 @@
-Package {
-    name: "plandelta-blood-poc"
-    src: "."
-    entry: "plandelta.benchmark.main"
-}

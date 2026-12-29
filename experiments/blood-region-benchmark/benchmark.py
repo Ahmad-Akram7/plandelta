@@ -80,7 +80,7 @@ def timed_runs(command: list[str], runs: int) -> tuple[list[float], int]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--blood-bin", type=Path, help="Path to the compiled Blood executable")
+    parser.add_argument("--rust-bin", type=Path, help="Path to the compiled Rust executable")
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -90,25 +90,25 @@ def main() -> int:
     if args.runs < 3:
         parser.error("--runs must be at least 3 to report a useful median")
     if args.blood_bin is None or not args.blood_bin.is_file():
-        parser.error("provide an existing compiled executable with --blood-bin")
+        parser.error("provide an existing compiled executable with --rust-bin")
 
     python_command = [sys.executable, str(Path(__file__).resolve()), "--worker"]
-    blood_command = [str(args.blood_bin.resolve())]
+    rust_command = [str(args.blood_bin.resolve())]
     python_times, python_checksum = timed_runs(python_command, args.runs)
-    blood_times, blood_checksum = timed_runs(blood_command, args.runs)
+    rust_times, rust_checksum = timed_runs(rust_command, args.runs)
 
-    if python_checksum != blood_checksum:
+    if python_checksum != rust_checksum:
         raise SystemExit(
-            f"CORRECTNESS FAILURE: Python={python_checksum}, Blood={blood_checksum}"
+            f"CORRECTNESS FAILURE: Python={python_checksum}, Rust={rust_checksum}"
         )
 
     python_median = statistics.median(python_times)
-    blood_median = statistics.median(blood_times)
+    blood_median = statistics.median(rust_times)
     speedup = python_median / blood_median if blood_median else float("inf")
     print("Correctness: PASS (matching checksums)")
     print(f"Checksum: {python_checksum}")
     print(f"Python median process time: {python_median * 1000:.3f} ms")
-    print(f"Blood median process time:  {blood_median * 1000:.3f} ms")
+    print(f"Rust median process time:  {blood_median * 1000:.3f} ms")
     print(f"Observed process-level speedup: {speedup:.2f}x")
     print("Note: timings include process startup; they are not isolated kernel timings.")
     return 0

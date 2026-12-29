@@ -60,21 +60,46 @@ mod tests {
 
     #[test]
     fn identical_rectangles_have_full_overlap() {
-        let rect = Rect { x: 10, y: 20, w: 30, h: 40 };
+        let rect = Rect {
+            x: 10,
+            y: 20,
+            w: 30,
+            h: 40,
+        };
         assert_eq!(intersection_over_union(rect, rect), 1_000_000);
     }
 
     #[test]
     fn disjoint_rectangles_have_zero_overlap() {
-        let a = Rect { x: 0, y: 0, w: 10, h: 10 };
-        let b = Rect { x: 20, y: 20, w: 10, h: 10 };
+        let a = Rect {
+            x: 0,
+            y: 0,
+            w: 10,
+            h: 10,
+        };
+        let b = Rect {
+            x: 20,
+            y: 20,
+            w: 10,
+            h: 10,
+        };
         assert_eq!(intersection_over_union(a, b), 0);
     }
 
     #[test]
     fn partial_overlap_uses_integer_millionths() {
-        let a = Rect { x: 0, y: 0, w: 10, h: 10 };
-        let b = Rect { x: 5, y: 0, w: 10, h: 10 };
+        let a = Rect {
+            x: 0,
+            y: 0,
+            w: 10,
+            h: 10,
+        };
+        let b = Rect {
+            x: 5,
+            y: 0,
+            w: 10,
+            h: 10,
+        };
         assert_eq!(intersection_over_union(a, b), 333_333);
     }
 

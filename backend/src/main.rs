@@ -342,7 +342,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(tokio::fs::read_dir(&upload_dir).await.unwrap().next_entry().await.unwrap(), None);
+        let mut entries = tokio::fs::read_dir(&upload_dir).await.unwrap();
+        assert!(entries.next_entry().await.unwrap().is_none());
         tokio::fs::remove_dir_all(upload_dir).await.unwrap();
     }
 

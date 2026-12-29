@@ -244,7 +244,10 @@ mod tests {
         );
     }
 
-    fn multipart_request(filename: &str, file_bytes: &[u8]) -> axum::http::Request<axum::body::Body> {
+    fn multipart_request(
+        filename: &str,
+        file_bytes: &[u8],
+    ) -> axum::http::Request<axum::body::Body> {
         let boundary = "plandelta-test-boundary";
         let mut body = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: application/pdf\r\n\r\n"
@@ -334,5 +337,4 @@ mod tests {
         assert_eq!(payload["status"], "ok");
         assert_eq!(payload["service"], "plandelta-backend");
     }
-
 }

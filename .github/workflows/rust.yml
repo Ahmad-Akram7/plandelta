@@ -29,3 +29,9 @@ jobs:
         run: cargo build --release -p plandelta-region-benchmark
       - name: Verify Python and Rust benchmark checksums
         run: python experiments/rust-region-benchmark/benchmark.py --rust-bin target/release/plandelta-region-benchmark
+      - name: Export generated Cargo lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: plandelta-cargo-lock
+          path: Cargo.lock
+          if-no-files-found: error

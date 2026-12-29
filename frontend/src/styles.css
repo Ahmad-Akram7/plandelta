@@ -64,14 +64,6 @@ button { font: inherit; }
   font-size: 12px;
 }
 
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #6bd2a8;
-  box-shadow: 0 0 12px rgba(107, 210, 168, 0.45);
-}
-
 .hero {
   max-width: 760px;
   margin: 94px auto 56px;

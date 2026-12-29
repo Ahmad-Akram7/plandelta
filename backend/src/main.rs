@@ -315,7 +315,6 @@ mod tests {
         assert!(!upload_dir.exists());
     }
 
-
     #[tokio::test]
     async fn health_endpoint_reports_ready() {
         use tower::ServiceExt;

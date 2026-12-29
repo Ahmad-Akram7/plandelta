@@ -4,9 +4,9 @@ PlanDelta is an evidence-backed construction drawing revision intelligence proje
 
 ## Current status
 
-This repository currently contains the isolated Blood-language evaluation experiment. It is not yet the PlanDelta application or a production-ready drawing comparison system.
+This repository currently contains the isolated Rust-language evaluation experiment. It is not yet the PlanDelta application or a production-ready drawing comparison system.
 
-- [Rust region-matching benchmark](experiments/blood-region-benchmark/README.md)
+- [Rust region-matching benchmark](experiments/rust-region-benchmark/README.md)
 
 ## Engineering principles
 
@@ -17,4 +17,4 @@ This repository currently contains the isolated Blood-language evaluation experi
 
 ## Planned application direction
 
-The initial application stack remains TypeScript for the interface, Python for PDF/image processing, and PostgreSQL for project and revision data. The Blood experiment evaluates whether a small compiled geometry-processing component is worth integrating behind a replaceable interface.
+The planned application stack is TypeScript for the interface, Rust for the core backend and processing pipeline, and PostgreSQL for project and revision data. Python remains a reference and tooling option where it materially simplifies validation or interoperability.

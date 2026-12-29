@@ -14,6 +14,12 @@ class GeometryTests(unittest.TestCase):
             0,
         )
 
+    def test_zero_area_rectangles(self):
+        self.assertEqual(
+            intersection_over_union(Rect(0, 0, 0, 0), Rect(0, 0, 0, 0)),
+            0,
+        )
+
     def test_partial_overlap(self):
         self.assertEqual(
             intersection_over_union(Rect(0, 0, 10, 10), Rect(5, 0, 10, 10)),

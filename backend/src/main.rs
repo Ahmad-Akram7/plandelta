@@ -56,6 +56,13 @@ impl ApiError {
             message: "upload could not be stored",
         }
     }
+
+    fn payload_too_large() -> Self {
+        Self {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            message: "the PDF exceeds the 25 MiB upload limit",
+        }
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -117,6 +124,9 @@ async fn upload_drawing(
             }
         })?;
 
+        if bytes.len() > MAX_UPLOAD_BYTES {
+            return Err(ApiError::payload_too_large());
+        }
         validate_pdf(&filename, &bytes).map_err(ApiError::bad_request)?;
         uploaded = Some((filename, bytes));
     }
@@ -294,7 +304,7 @@ mod tests {
         let stored = tokio::fs::read(upload_dir.join(format!("{id}.pdf")))
             .await
             .unwrap();
-        assert_eq!(stored.as_slice(), content);
+        assert_eq!(stored.as_slice(), &content[..]);
         tokio::fs::remove_dir_all(upload_dir).await.unwrap();
     }
 

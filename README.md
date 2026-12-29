@@ -1,12 +1,23 @@
 # PlanDelta
 
-PlanDelta is an evidence-backed construction drawing revision intelligence project. The intended workflow is to compare drawing revisions, review detected changes, verify measurements, and trace confirmed impacts to BOQ items.
+PlanDelta is an evidence-backed construction drawing revision intelligence project. It is designed to compare drawing revisions, review detected changes, verify measurements, and trace confirmed impacts to BOQ items.
 
 ## Current status
 
-This repository currently contains the isolated Rust-language evaluation experiment. It is not yet the PlanDelta application or a production-ready drawing comparison system.
+The repository contains the first Rust API milestone and an isolated geometry benchmark. The API currently provides a health endpoint and bounded PDF intake; it does not yet parse drawings or compare revisions.
 
+- [Rust backend](backend/README.md)
 - [Rust region-matching benchmark](experiments/rust-region-benchmark/README.md)
+
+## Run the backend
+
+Install stable Rust, then run:
+
+```sh
+cargo run -p plandelta-backend
+```
+
+The API listens on `127.0.0.1:3000` by default. See the backend README for environment variables and the upload contract.
 
 ## Engineering principles
 
@@ -17,4 +28,4 @@ This repository currently contains the isolated Rust-language evaluation experim
 
 ## Planned application direction
 
-The planned application stack is TypeScript for the interface, Rust for the core backend and processing pipeline, and PostgreSQL for project and revision data. Python remains a reference and tooling option where it materially simplifies validation or interoperability.
+TypeScript for the interface, Rust for the core backend and processing pipeline, and PostgreSQL for project and revision data. Python remains a reference and tooling option where it materially simplifies validation or interoperability.

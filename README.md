@@ -6,7 +6,7 @@ PlanDelta is an evidence-backed construction drawing revision intelligence proje
 
 This repository currently contains the isolated Blood-language evaluation experiment. It is not yet the PlanDelta application or a production-ready drawing comparison system.
 
-- [Blood region-matching benchmark](experiments/blood-region-benchmark/README.md)
+- [Rust region-matching benchmark](experiments/blood-region-benchmark/README.md)
 
 ## Engineering principles
 

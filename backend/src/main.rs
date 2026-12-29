@@ -281,6 +281,7 @@ mod tests {
         use tower::ServiceExt;
 
         let upload_dir = std::env::temp_dir().join(format!("plandelta-{}", Uuid::new_v4()));
+        tokio::fs::create_dir_all(&upload_dir).await.unwrap();
         let app = build_app(AppState {
             upload_dir: upload_dir.clone(),
         });

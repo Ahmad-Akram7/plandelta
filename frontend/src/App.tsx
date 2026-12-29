@@ -94,10 +94,7 @@ export default function App() {
           <span className="brand-mark">P</span>
           <span>PlanDelta</span>
         </a>
-        <div className="topbar-meta">
-          <span className="status-dot" />
-          Revision workspace
-        </div>
+        <div className="topbar-meta">PDF intake · early build</div>
       </header>
 
       <section className="hero">

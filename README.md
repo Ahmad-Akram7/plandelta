@@ -4,20 +4,29 @@ PlanDelta is an evidence-backed construction drawing revision intelligence proje
 
 ## Current status
 
-The repository contains the first Rust API milestone and an isolated geometry benchmark. The API currently provides a health endpoint and bounded PDF intake; it does not yet parse drawings or compare revisions.
+The repository contains a working first vertical slice: a React upload workspace connected to a Rust API, plus an isolated geometry benchmark. PDF intake is implemented; page rendering, revision comparison, measurement, BOQ impact, authentication, and database persistence are not implemented yet.
 
+- [Frontend](frontend/README.md)
 - [Rust backend](backend/README.md)
 - [Rust region-matching benchmark](experiments/rust-region-benchmark/README.md)
 
-## Run the backend
+## Run locally
 
-Install stable Rust, then run:
+Start the API in one terminal:
 
 ```sh
 cargo run -p plandelta-backend
 ```
 
-The API listens on `127.0.0.1:3000` by default. See the backend README for environment variables and the upload contract.
+Start the frontend in another:
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+Open the Vite URL printed in the terminal. The development server proxies API requests to `127.0.0.1:3000`.
 
 ## Engineering principles
 
@@ -28,4 +37,4 @@ The API listens on `127.0.0.1:3000` by default. See the backend README for envir
 
 ## Planned application direction
 
-TypeScript for the interface, Rust for the core backend and processing pipeline, and PostgreSQL for project and revision data. Python remains a reference and tooling option where it materially simplifies validation or interoperability.
+TypeScript and React for the interface, Rust for the core backend and processing pipeline, and PostgreSQL for project and revision data. Python remains a reference and tooling option where it materially simplifies validation or interoperability.

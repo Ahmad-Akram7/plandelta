@@ -165,8 +165,7 @@ fn validate_pdf(filename: &str, bytes: &[u8]) -> Result<(), &'static str> {
         return Err("the PDF exceeds the 25 MiB upload limit");
     }
 
-    let header = bytes.get(..1024).unwrap_or(bytes);
-    if !header.windows(5).any(|window| window == b"%PDF-") {
+    if !bytes.windows(5).take(1024).any(|window| window == b"%PDF-") {
         return Err("the file does not contain a PDF header");
     }
 

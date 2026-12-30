@@ -133,22 +133,19 @@ pub struct Aggregate {
     pub uncertainty: f64,
 }
 
+pub type QuantityDeltaEntry = (
+    Option<Aggregate>,
+    Option<Aggregate>,
+    Option<f64>,
+    Option<f64>,
+    &'static str,
+);
+pub type QuantityDeltaRows = BTreeMap<Uuid, QuantityDeltaEntry>;
+
 pub fn delta_rows(
     previous: BTreeMap<Uuid, Aggregate>,
     current: BTreeMap<Uuid, Aggregate>,
-) -> Result<
-    BTreeMap<
-        Uuid,
-        (
-            Option<Aggregate>,
-            Option<Aggregate>,
-            Option<f64>,
-            Option<f64>,
-            &'static str,
-        ),
-    >,
-    String,
-> {
+) -> Result<QuantityDeltaRows, String> {
     let mut ids = previous
         .keys()
         .chain(current.keys())

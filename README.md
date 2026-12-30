@@ -132,3 +132,8 @@ Authentication is API-key based, not user login or SSO. Fine-grained roles, proj
 Organizations are provisioned by the bootstrap administrator API key. Each organization receives a separate API key, and project/drawing/revision/BOQ/takeoff/rate/cost-impact queries are filtered through the authenticated organization. Existing project records are migrated into the initial default organization. The browser accepts the bearer key in the header and keeps it in page memory only.
 
 The bootstrap key must be supplied as the `PLANDELTA_BOOTSTRAP_API_KEY` deployment secret. Authentication uses API keys, not end-user accounts or SSO. HTTPS, secret management, and operational controls are required in production.
+
+
+### Persistent comparison review
+
+Authenticated organizations can save comparison metadata and candidate-region geometry to the backend. Confirm, reject, and reset actions are appended as review events with the acting API key and timestamp. Comparison sessions, candidates, and review history are organization-scoped and database triggers reject normal update/delete attempts. Browser-local preview images are not uploaded; the audit record stores metadata and candidate coordinates only.

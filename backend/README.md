@@ -284,3 +284,34 @@ Migration `0005_project_tenant_isolation.sql` assigns existing projects to the i
 The bootstrap administrator key can create organizations at `POST /api/v1/organizations`. Organization keys can create and revoke additional keys but cannot provision organizations. The browser workspace accepts a key in its header input and sends it as an authorization header. Keys are held in page memory only.
 
 This does not provide SSO, user accounts, fine-grained role-based access, key expiry/rotation policy, rate limiting, or tamper-evident audit logging.
+
+
+## Persistent comparison review API
+
+Create a server-side audit record:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/comparison-sessions \
+  -H "Authorization: Bearer $PLANDELTA_API_KEY" \
+  -H 'content-type: application/json' \
+  -d '{
+    "title":"Structural plan revision · Page 1",
+    "page_number":1,
+    "page_count":8,
+    "width":1600,
+    "height":1200,
+    "changed_percent":0.42,
+    "alignment_x":2,
+    "alignment_y":-1,
+    "registration_improvement":7.3,
+    "registration_scale":1.0,
+    "registration_rotation_degrees":0.0,
+    "candidates":[
+      {"candidate_key":"p1-r1","x":120,"y":200,"width":80,"height":60,"status":"pending"}
+    ]
+  }'
+```
+
+List sessions with `GET /api/v1/comparison-sessions`, retrieve a session and its latest candidate statuses with `GET /api/v1/comparison-sessions/{session_id}`, and append a review decision with `POST /api/v1/comparison-sessions/{session_id}/candidates/{candidate_key}/reviews` using `{"status":"confirmed"}`, `{"status":"rejected"}`, or `{"status":"pending"}` (reset).
+
+Session metadata, candidate geometry, and review events are append-only through database triggers. Each review event records its timestamp and acting API key. Candidate status is the latest appended event; prior decisions remain queryable in the database. Original PDFs and rendered preview images are not stored by this feature. This is an application-level append-only record, not a cryptographically tamper-proof or independently notarized audit ledger.

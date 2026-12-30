@@ -137,3 +137,8 @@ The bootstrap key must be supplied as the `PLANDELTA_BOOTSTRAP_API_KEY` deployme
 ### Persistent comparison review
 
 Authenticated organizations can save comparison metadata and candidate-region geometry to the backend. Confirm, reject, and reset actions are appended as review events with the acting API key and timestamp. Comparison sessions, candidates, and review history are organization-scoped and database triggers reject normal update/delete attempts. Browser-local preview images are not uploaded; the audit record stores metadata and candidate coordinates only.
+
+
+### Geometry extraction safeguards
+
+Vector geometry extraction now rejects malformed path operand counts, non-finite path coordinates, line/curve commands without a current point, and unbalanced graphics-state save/restore operations. This tightens parser correctness; it does not add Form XObject traversal, clipping reconstruction, stroke semantics, text, or symbol extraction.

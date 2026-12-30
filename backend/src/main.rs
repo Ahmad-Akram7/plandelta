@@ -631,6 +631,7 @@ fn revision_not_found(error: sqlx::Error) -> ApiError {
 /// later revisions to a drawing this created.
 async fn upload_new_drawing(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     multipart: Multipart,
 ) -> Result<(StatusCode, Json<RevisionResponse>), ApiError> {
     let (filename, bytes) = extract_single_pdf(multipart).await?;
@@ -640,16 +641,17 @@ async fn upload_new_drawing(
         .unwrap_or(&filename)
         .to_owned();
 
-    let project_id = get_or_create_default_project(&state.db)
+    let project_id = get_or_create_default_project(&state.db, organization.id)
         .await
         .map_err(db_error)?;
-    let (drawing_id,): (Uuid,) =
-        sqlx::query_as("INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id")
-            .bind(project_id)
-            .bind(&drawing_name)
-            .fetch_one(&state.db)
-            .await
-            .map_err(db_error)?;
+    let (drawing_id,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(project_id)
+    .bind(&drawing_name)
+    .fetch_one(&state.db)
+    .await
+    .map_err(db_error)?;
 
     let revision_id = Uuid::new_v4();
     let storage_path = store_pdf(&state.upload_dir, revision_id, &bytes).await?;
@@ -683,12 +685,24 @@ async fn upload_new_drawing(
     ))
 }
 
-/// POST /api/v1/drawings/:id/revisions: add a new revision to an existing drawing.
 async fn upload_revision(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(drawing_id): AxumPath<Uuid>,
     multipart: Multipart,
 ) -> Result<(StatusCode, Json<RevisionResponse>), ApiError> {
+    let exists: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT d.id FROM drawings d JOIN projects p ON p.id = d.project_id
+         WHERE d.id = $1 AND p.organization_id = $2",
+    )
+    .bind(drawing_id)
+    .bind(organization.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    if exists.is_none() {
+        return Err(ApiError::not_found("drawing not found"));
+    }
     let (filename, bytes) = extract_single_pdf(multipart).await?;
     let revision_id = Uuid::new_v4();
     let storage_path = store_pdf(&state.upload_dir, revision_id, &bytes).await?;
@@ -724,15 +738,20 @@ async fn upload_revision(
 
 async fn list_revisions(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(drawing_id): AxumPath<Uuid>,
 ) -> Result<Json<Vec<RevisionResponse>>, ApiError> {
-    let exists: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM drawings WHERE id = $1")
-        .bind(drawing_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(db_error)?;
+    let exists: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT d.id FROM drawings d JOIN projects p ON p.id = d.project_id
+         WHERE d.id = $1 AND p.organization_id = $2",
+    )
+    .bind(drawing_id)
+    .bind(organization.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
     if exists.is_none() {
-        return Err(ApiError::not_found("the drawing does not exist"));
+        return Err(ApiError::not_found("drawing not found"));
     }
 
     let rows: Vec<(Uuid, i32, String, i64)> = sqlx::query_as(

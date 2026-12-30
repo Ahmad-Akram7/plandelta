@@ -98,6 +98,37 @@ pub fn extract(bytes: &[u8]) -> Result<PdfTextDocument, String> {
 mod tests {
     use super::*;
 
+    fn one_page_pdf(operations: Vec<Operation>) -> Vec<u8> {
+        let mut document = Document::with_version("1.7");
+        let pages_id = document.new_object_id();
+        let content_id = document.add_object(Stream::new(
+            dictionary! {},
+            Content { operations }.encode().unwrap(),
+        ));
+        let page_id = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 100.into()],
+            "Contents" => content_id,
+        });
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        document.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
     fn text_pdf(in_form: bool) -> Vec<u8> {
         let mut document = Document::with_version("1.7");
         let pages_id = document.new_object_id();
@@ -202,6 +233,22 @@ mod tests {
         assert!(result.pages[0].chunks.iter().any(|chunk| {
             chunk.text.as_deref().is_some_and(|text| text.contains("Form text"))
         }));
+    }
+
+    #[test]
+    fn reports_pages_without_extractable_text() {
+        let result = extract(&one_page_pdf(Vec::new())).unwrap();
+        assert_eq!(result.pages[0].status, "no_text");
+        assert!(result.pages[0].chunks.is_empty());
+    }
+
+    #[test]
+    fn rejects_documents_over_the_operator_limit() {
+        let operations = (0..=MAX_OPERATIONS)
+            .map(|_| Operation::new("q", vec![]))
+            .collect();
+        let error = extract(&one_page_pdf(operations)).unwrap_err();
+        assert!(error.contains("operator text extraction limit"));
     }
 
     #[test]

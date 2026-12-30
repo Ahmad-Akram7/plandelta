@@ -1,0 +1,61 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+    volumes:
+      - plandelta-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - internal
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL with host db}
+      PLANDELTA_BOOTSTRAP_API_KEY: ${PLANDELTA_BOOTSTRAP_API_KEY:?Set PLANDELTA_BOOTSTRAP_API_KEY}
+      PLANDELTA_ALLOWED_ORIGINS: ${PLANDELTA_ALLOWED_ORIGINS:?Set exact browser origin(s)}
+      PLANDELTA_BIND: 0.0.0.0:3000
+      PLANDELTA_UPLOAD_DIR: /var/lib/plandelta/uploads
+    ports:
+      - "127.0.0.1:${PLANDELTA_PORT:-3000}:3000"
+    volumes:
+      - plandelta-uploads:/var/lib/plandelta/uploads
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:3000/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  plandelta-postgres:
+  plandelta-uploads:

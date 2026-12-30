@@ -928,6 +928,62 @@ async fn create_quantity_takeoff(
     ))
 }
 
+async fn get_quantity_takeoff(
+    State(state): State<AppState>,
+    AxumPath(takeoff_id): AxumPath<Uuid>,
+) -> Result<Json<boq::TakeoffResponse>, ApiError> {
+    let header: Option<(Uuid, f64, String, f64, &'static str)> = sqlx::query_as(
+        "SELECT revision_id, units_per_pdf_point, calibration_unit, scale_uncertainty_percent, geometry_coverage
+         FROM quantity_takeoffs WHERE id = $1",
+    )
+    .bind(takeoff_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let (revision_id, units_per_pdf_point, calibration_unit, scale_uncertainty_percent, geometry_coverage) =
+        header.ok_or_else(|| ApiError::not_found("takeoff not found"))?;
+    let rows: Vec<(Uuid, Uuid, String, String, i32, i32, String, f64, f64, String)> =
+        sqlx::query_as(
+            "SELECT l.id, l.boq_item_id, i.code, i.description, l.page_number, l.path_index,
+                    l.measurement_kind, l.quantity, l.uncertainty, l.unit
+             FROM quantity_takeoff_lines l JOIN boq_items i ON i.id = l.boq_item_id
+             WHERE l.takeoff_id = $1 ORDER BY l.page_number, l.path_index",
+        )
+        .bind(takeoff_id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(db_error)?;
+    let lines = rows
+        .into_iter()
+        .map(
+            |(id, boq_item_id, code, description, page_number, path_index, measurement_kind, quantity, uncertainty, unit)| {
+                boq::TakeoffLineResponse {
+                    id,
+                    boq_item_id,
+                    code,
+                    description,
+                    page_number: page_number as u32,
+                    path_index: path_index as usize,
+                    measurement_kind,
+                    quantity,
+                    uncertainty,
+                    unit,
+                }
+            },
+        )
+        .collect();
+    Ok(Json(boq::TakeoffResponse {
+        id: takeoff_id,
+        revision_id,
+        units_per_pdf_point,
+        calibration_unit,
+        scale_uncertainty_percent,
+        geometry_coverage,
+        lines,
+        caveat: "Only explicitly assigned extracted paths are included. Geometry coverage is partial; Form XObjects, clipping, stroke width, symbols, text, and curved path measurements are not represented. Review every mapping and calibration against the source drawing.",
+    }))
+}
+
 async fn load_takeoff_aggregates(
     db: &PgPool,
     takeoff_id: Uuid,
@@ -1083,6 +1139,10 @@ fn build_app(state: AppState) -> Router {
         .route(
             "/api/v1/projects/{project_id}/revisions/{revision_id}/takeoffs",
             post(create_quantity_takeoff),
+        )
+        .route(
+            "/api/v1/takeoffs/{takeoff_id}",
+            get(get_quantity_takeoff),
         )
         .route("/api/v1/quantity-delta", post(compare_quantity_takeoffs))
         .route(
@@ -1367,6 +1427,24 @@ mod tests {
             .unwrap();
         let second: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(second["lines"][0]["quantity"], 15.0);
+
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/takeoffs/{}", first["id"].as_str().unwrap()))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let restored: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(restored["lines"][0]["quantity"], 10.0);
 
         let response = app
             .oneshot(json_request(

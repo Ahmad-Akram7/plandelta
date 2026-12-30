@@ -2164,6 +2164,11 @@ mod tests {
             .iter()
             .any(|project| project["name"] == project_name));
 
+        sqlx::query("DELETE FROM projects WHERE organization_id = $1")
+            .bind(organization_id)
+            .execute(&db)
+            .await
+            .unwrap();
         sqlx::query("DELETE FROM organizations WHERE id = $1")
             .bind(organization_id)
             .execute(&db)

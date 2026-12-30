@@ -238,7 +238,7 @@ For each BOQ item, the service selects the latest rate in the requested currency
 
 ## API key authentication
 
-The API now requires an `Authorization: Bearer <api-key>` header for every route except `GET /health`. Configure `PLANDELTA_BOOTSTRAP_API_KEY` before starting the service. It must contain 32–256 characters; it is hashed with SHA-256 and only the hash is stored. Do not commit the bootstrap key or place it in frontend source code.
+The API now requires an `Authorization: Bearer <api-key>` header for every application route except the public `GET /health` liveness and `GET /ready` database-readiness checks. Configure `PLANDELTA_BOOTSTRAP_API_KEY` before starting the service. It must contain 32–256 characters; it is hashed with SHA-256 and only the hash is stored. Do not commit the bootstrap key or place it in frontend source code.
 
 Create an additional key for the authenticated organization:
 

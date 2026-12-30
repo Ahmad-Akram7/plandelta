@@ -14,7 +14,7 @@ test("saves, lists, loads and deletes a comparison session", { skip: typeof inde
     savedAt: 123,
     title: "A101 to A102 · Page 2",
     comparison: { pageNumber: 2, preview: "data:image/png;base64,AA==" },
-    reviewStatuses: { "p2-r1": "confirmed" as const },
+    reviewStatuses: { "p2-r1": "confirmed" },
   };
 
   await saveComparisonSession(session);

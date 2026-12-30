@@ -12,9 +12,15 @@ type ApiError = {
 };
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+function normalizeApiBaseUrl(value: string | undefined): string {
+  const trimmed = value?.trim() ?? "";
+  return trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
+}
+
 const API_BASE_URL = import.meta.env.DEV
   ? ""
-  : (import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ?? "");
+  : normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 const API_AVAILABLE = import.meta.env.DEV || Boolean(API_BASE_URL);
 
 function formatBytes(bytes: number): string {

@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: plandelta-api-preview
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /ready
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: PLANDELTA_BOOTSTRAP_API_KEY
+        generateValue: true
+      - key: PLANDELTA_ALLOWED_ORIGINS
+        value: https://plandelta.vercel.app
+      - key: PLANDELTA_BIND
+        value: 0.0.0.0:10000
+      - key: PLANDELTA_UPLOAD_DIR
+        value: /tmp/plandelta/uploads

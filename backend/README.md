@@ -80,12 +80,16 @@ page space. This is extraction groundwork, not yet a geometric diff engine or
 a reliable measurement system. The parser caps inspection at 500 pages and
 100,000 decoded operators per document.
 
-## Current limits
+## Current limits and security
 
-This is an intake and bookkeeping layer, not a PDF parser or drawing
-comparison engine. A PDF header check is only a format sanity check; it does
-not prove that a PDF is valid, safe to render, or free of malicious content.
+PlanDelta now performs limited PDF parsing for inspection; it is not yet a
+drawing comparison, rendering, or measurement engine. A PDF header check is
+only a format sanity check and does not establish that a file is valid, safe to
+render, or free of malicious content. The inspection endpoint passes uploaded
+PDF bytes to a PDF parsing library, so parsing untrusted files expands the
+attack surface even though page and operator limits are enforced.
+
 Authentication, organization isolation, malware scanning, and PDF
-normalization are not implemented. Keep this service on a trusted local
-network until those controls exist. Do not upload confidential drawings to
-an exposed instance.
+normalization are not implemented. Do not expose this service to the public
+internet or upload confidential drawings to an exposed instance until those
+controls and appropriate resource isolation are in place.

@@ -18,7 +18,7 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
 
   useEffect(() => {
     let cancelled = false;
-    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array() });
+    let loadingTask: pdfjsLib.PDFDocumentLoadingTask | undefined;
 
     async function loadDocument() {
       setLoading(true);
@@ -31,8 +31,8 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
         const data = new Uint8Array(await file.arrayBuffer());
         if (cancelled) return;
 
-        const task = pdfjsLib.getDocument({ data });
-        const document = await task.promise;
+        loadingTask = pdfjsLib.getDocument({ data });
+        const document = await loadingTask.promise;
         if (cancelled) {
           void document.destroy();
           return;
@@ -56,8 +56,7 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
 
     return () => {
       cancelled = true;
-      void loadingTask.destroy();
-      setPdfDocument(null);
+      void loadingTask?.destroy();
     };
   }, [file]);
 

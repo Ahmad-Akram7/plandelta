@@ -940,23 +940,49 @@ async fn get_quantity_takeoff(
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
-    let (revision_id, units_per_pdf_point, calibration_unit, scale_uncertainty_percent, geometry_coverage) =
-        header.ok_or_else(|| ApiError::not_found("takeoff not found"))?;
-    let rows: Vec<(Uuid, Uuid, String, String, i32, i32, String, f64, f64, String)> =
-        sqlx::query_as(
-            "SELECT l.id, l.boq_item_id, i.code, i.description, l.page_number, l.path_index,
-                    l.measurement_kind, l.quantity, l.uncertainty, l.unit
-             FROM quantity_takeoff_lines l JOIN boq_items i ON i.id = l.boq_item_id
-             WHERE l.takeoff_id = $1 ORDER BY l.page_number, l.path_index",
-        )
-        .bind(takeoff_id)
-        .fetch_all(&state.db)
-        .await
-        .map_err(db_error)?;
+    let (
+        revision_id,
+        units_per_pdf_point,
+        calibration_unit,
+        scale_uncertainty_percent,
+        geometry_coverage,
+    ) = header.ok_or_else(|| ApiError::not_found("takeoff not found"))?;
+    let rows: Vec<(
+        Uuid,
+        Uuid,
+        String,
+        String,
+        i32,
+        i32,
+        String,
+        f64,
+        f64,
+        String,
+    )> = sqlx::query_as(
+        "SELECT l.id, l.boq_item_id, i.code, i.description, l.page_number, l.path_index,
+                l.measurement_kind, l.quantity, l.uncertainty, l.unit
+         FROM quantity_takeoff_lines l JOIN boq_items i ON i.id = l.boq_item_id
+         WHERE l.takeoff_id = $1 ORDER BY l.page_number, l.path_index",
+    )
+    .bind(takeoff_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
     let lines = rows
         .into_iter()
         .map(
-            |(id, boq_item_id, code, description, page_number, path_index, measurement_kind, quantity, uncertainty, unit)| {
+            |(
+                id,
+                boq_item_id,
+                code,
+                description,
+                page_number,
+                path_index,
+                measurement_kind,
+                quantity,
+                uncertainty,
+                unit,
+            )| {
                 boq::TakeoffLineResponse {
                     id,
                     boq_item_id,
@@ -1140,10 +1166,7 @@ fn build_app(state: AppState) -> Router {
             "/api/v1/projects/{project_id}/revisions/{revision_id}/takeoffs",
             post(create_quantity_takeoff),
         )
-        .route(
-            "/api/v1/takeoffs/{takeoff_id}",
-            get(get_quantity_takeoff),
-        )
+        .route("/api/v1/takeoffs/{takeoff_id}", get(get_quantity_takeoff))
         .route("/api/v1/quantity-delta", post(compare_quantity_takeoffs))
         .route(
             "/api/v1/projects/{project_id}/drawings",
@@ -1433,7 +1456,10 @@ mod tests {
             .oneshot(
                 axum::http::Request::builder()
                     .method("GET")
-                    .uri(format!("/api/v1/takeoffs/{}", first["id"].as_str().unwrap()))
+                    .uri(format!(
+                        "/api/v1/takeoffs/{}",
+                        first["id"].as_str().unwrap()
+                    ))
                     .body(axum::body::Body::empty())
                     .unwrap(),
             )

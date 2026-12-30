@@ -183,7 +183,9 @@ async fn extract_comparison_pdfs(
             ));
         }
         if (name == "previous" && previous.is_some()) || (name == "current" && current.is_some()) {
-            return Err(ApiError::bad_request("each PDF field must be supplied once"));
+            return Err(ApiError::bad_request(
+                "each PDF field must be supplied once",
+            ));
         }
         let filename = field
             .file_name()

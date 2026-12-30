@@ -27,7 +27,18 @@ use uuid::Uuid;
 const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 const DEFAULT_PROJECT_NAME: &str = "Default";
 
-type TakeoffLineRow = (Uuid, Uuid, String, String, i32, i32, String, f64, f64, String);
+type TakeoffLineRow = (
+    Uuid,
+    Uuid,
+    String,
+    String,
+    i32,
+    i32,
+    String,
+    f64,
+    f64,
+    String,
+);
 
 #[derive(Clone)]
 struct AppState {

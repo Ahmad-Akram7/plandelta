@@ -749,6 +749,7 @@ async fn store_multipart_pdf(
     stored.ok_or_else(|| ApiError::bad_request("no PDF file was supplied"))
 }
 
+#[cfg(test)]
 async fn store_pdf(upload_dir: &Path, id: Uuid, bytes: &[u8]) -> Result<String, ApiError> {
     let storage_path = format!("{id}.pdf");
     let path = upload_dir.join(&storage_path);

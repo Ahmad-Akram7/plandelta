@@ -50,24 +50,51 @@ pub fn measure(
         .map(|page| measure_page(page, units_per_pdf_point, scale_uncertainty_percent))
         .collect::<Vec<_>>();
 
-    if pages.iter().flat_map(|page| &page.measurements).any(|measurement| {
-        [measurement.length, measurement.length_uncertainty, measurement.area, measurement.area_uncertainty]
+    if pages
+        .iter()
+        .flat_map(|page| &page.measurements)
+        .any(|measurement| {
+            [
+                measurement.length,
+                measurement.length_uncertainty,
+                measurement.area,
+                measurement.area_uncertainty,
+            ]
             .into_iter()
             .flatten()
             .any(|value| !value.is_finite())
-    }) {
+        })
+    {
         return Err("measurement overflowed the supported numeric range".to_owned());
     }
 
-    if document.pages.iter().flat_map(|page| &page.paths).flat_map(|path| &path.segments).any(|segment| {
-        match segment {
-            PathSegment::MoveTo { x, y } | PathSegment::LineTo { x, y } => !x.is_finite() || !y.is_finite(),
-            PathSegment::CurveTo { x1, y1, x2, y2, x3, y3 } => {
-                !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite() || !x3.is_finite() || !y3.is_finite()
+    if document
+        .pages
+        .iter()
+        .flat_map(|page| &page.paths)
+        .flat_map(|path| &path.segments)
+        .any(|segment| match segment {
+            PathSegment::MoveTo { x, y } | PathSegment::LineTo { x, y } => {
+                !x.is_finite() || !y.is_finite()
+            }
+            PathSegment::CurveTo {
+                x1,
+                y1,
+                x2,
+                y2,
+                x3,
+                y3,
+            } => {
+                !x1.is_finite()
+                    || !y1.is_finite()
+                    || !x2.is_finite()
+                    || !y2.is_finite()
+                    || !x3.is_finite()
+                    || !y3.is_finite()
             }
             PathSegment::Close => false,
-        }
-    }) {
+        })
+    {
         return Err("geometry contains non-finite coordinates".to_owned());
     }
 
@@ -97,8 +124,7 @@ fn validate_calibration(
     if !matches!(unit, "mm" | "cm" | "m" | "in" | "ft") {
         return Err("unit must be one of mm, cm, m, in, or ft".to_owned());
     }
-    if !scale_uncertainty_percent.is_finite()
-        || !(0.0..=100.0).contains(&scale_uncertainty_percent)
+    if !scale_uncertainty_percent.is_finite() || !(0.0..=100.0).contains(&scale_uncertainty_percent)
     {
         return Err("scale_uncertainty_percent must be between 0 and 100".to_owned());
     }
@@ -114,7 +140,14 @@ fn measure_page(
         .paths
         .iter()
         .enumerate()
-        .map(|(path_index, path)| measure_path(path_index, path, units_per_pdf_point, scale_uncertainty_percent))
+        .map(|(path_index, path)| {
+            measure_path(
+                path_index,
+                path,
+                units_per_pdf_point,
+                scale_uncertainty_percent,
+            )
+        })
         .collect();
 
     PageMeasurements {
@@ -335,7 +368,10 @@ mod tests {
     #[test]
     fn rejects_non_finite_geometry_and_numeric_overflow() {
         let invalid = document(vec![line_path(vec![
-            PathSegment::MoveTo { x: f64::NAN, y: 0.0 },
+            PathSegment::MoveTo {
+                x: f64::NAN,
+                y: 0.0,
+            },
             PathSegment::LineTo { x: 1.0, y: 0.0 },
         ])]);
         assert!(measure(&invalid, 1.0, "m", 0.0).is_err());

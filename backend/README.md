@@ -322,3 +322,14 @@ Session metadata, candidate geometry, and review events are append-only through 
 The vector path parser validates the operand arity and finiteness of supported path-construction operators, rejects line/curve commands without a current point, and rejects unbalanced graphics-state `q`/`Q` operations. Coordinates are checked again after page-space normalization to prevent non-finite geometry from entering vector comparison or takeoff workflows.
 
 Form XObject traversal remains unsupported and is reported through the unsupported-operator inventory. Clipping paths, stroke width/cap/join, paint colors, text, symbols, and complete rendering semantics are still not reconstructed. The parser's supported geometry must not be interpreted as complete PDF drawing coverage.
+
+
+## Production hardening
+
+- Revision uploads to `POST /api/v1/drawings` and `POST /api/v1/drawings/{drawing_id}/revisions` stream multipart file chunks directly to disk. The service enforces the 25 MiB per-file limit, validates the PDF header from the first 1024 bytes, and removes partial files on stream/write/validation failures. PDF inspection and extraction endpoints still buffer bounded files because the parser consumes byte slices.
+- `GET /ready` executes a database query and returns success only when PostgreSQL is reachable. `GET /health` remains a process liveness endpoint.
+- Every response receives an `x-request-id`, `x-content-type-options: nosniff`, `referrer-policy: no-referrer`, and `cache-control: no-store`. Request logs include the request ID, method, path, and status.
+- Configure `PLANDELTA_ALLOWED_ORIGINS` with comma-separated exact origins, for example `https://plandelta.vercel.app,http://localhost:5173`. No wildcard origin is enabled. CORS allows GET, POST, DELETE, and OPTIONS, plus Authorization and Content-Type headers.
+- The server handles Ctrl+C and SIGTERM with graceful shutdown.
+
+Still required before broad production exposure: TLS termination, secret-manager integration, rate limiting, backup/restore drills, object storage and retention policy, monitoring/alerting, security testing, and an external identity/SSO option. Do not expose the API over plaintext HTTP.

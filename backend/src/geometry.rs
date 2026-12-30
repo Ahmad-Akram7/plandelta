@@ -95,7 +95,6 @@ pub fn extract(bytes: &[u8]) -> Result<GeometryDocument, String> {
         };
 
         let raw_rotation = inherited(&doc, id, b"Rotate")
-            .ok()
             .and_then(|v| num(&v))
             .unwrap_or(0.0);
         let normalized_rotation = validate_rotation(n, raw_rotation)?;
@@ -242,16 +241,18 @@ fn paths(ops: &[Operation]) -> Result<Vec<VectorPath>, String> {
     Ok(out)
 }
 
-fn inherited(doc: &Document, id: (u32, u16), key: &[u8]) -> lopdf::Result<Object> {
+/// Walks the page tree looking for `key` on the page or any ancestor.
+/// Returns `None` if the key is genuinely absent along the whole chain.
+fn inherited(doc: &Document, id: (u32, u16), key: &[u8]) -> Option<Object> {
     let mut current = id;
     for _ in 0..32 {
-        let d = doc.get_dictionary(current)?;
+        let d = doc.get_dictionary(current).ok()?;
         if let Ok(v) = d.get_deref(key, doc) {
-            return Ok(v.clone());
+            return Some(v.clone());
         }
-        current = d.get(b"Parent")?.as_reference()?;
+        current = d.get(b"Parent").ok()?.as_reference().ok()?;
     }
-    Err(lopdf::Error::ObjectNotFound)
+    None
 }
 
 /// Returns `Ok(None)` if the key is genuinely absent (or inherited as absent).
@@ -263,8 +264,8 @@ fn page_box_optional(
 ) -> Result<Option<[f64; 4]>, String> {
     let label = String::from_utf8_lossy(key);
     let o = match inherited(doc, id, key) {
-        Ok(o) => o,
-        Err(_) => return Ok(None),
+        Some(o) => o,
+        None => return Ok(None),
     };
     let a = match o {
         Object::Array(a) if a.len() == 4 => a,

@@ -1,4 +1,5 @@
 mod geometry;
+mod measurement;
 mod pdf;
 mod pdf_text;
 mod vector_diff;
@@ -156,6 +157,85 @@ async fn compare_vector_geometry(
 ) -> Result<Json<vector_diff::VectorComparison>, ApiError> {
     let (previous, current) = extract_comparison_pdfs(multipart).await?;
     let result = vector_diff::compare(&previous, &current).map_err(ApiError::bad_request)?;
+    Ok(Json(result))
+}
+
+async fn measure_pdf_geometry(
+    mut multipart: Multipart,
+) -> Result<Json<measurement::MeasurementReport>, ApiError> {
+    let mut pdf = None;
+    let mut units_per_pdf_point = None;
+    let mut unit = None;
+    let mut scale_uncertainty_percent = None;
+
+    while let Some(field) = multipart.next_field().await.map_err(|_| {
+        ApiError::bad_request("invalid multipart measurement request")
+    })? {
+        let name = field.name().unwrap_or("").to_owned();
+        match name.as_str() {
+            "file" => {
+                if pdf.is_some() {
+                    return Err(ApiError::bad_request("PDF field must be supplied once"));
+                }
+                let filename = field
+                    .file_name()
+                    .ok_or_else(|| ApiError::bad_request("PDF must have a filename"))?
+                    .to_owned();
+                let bytes = field.bytes().await.map_err(|_| {
+                    ApiError::bad_request("could not read uploaded PDF")
+                })?;
+                validate_pdf(&filename, &bytes).map_err(ApiError::bad_request)?;
+                pdf = Some(bytes);
+            }
+            "units_per_pdf_point" => {
+                if units_per_pdf_point.is_some() {
+                    return Err(ApiError::bad_request("units_per_pdf_point must be supplied once"));
+                }
+                let value = field.text().await.map_err(|_| {
+                    ApiError::bad_request("invalid units_per_pdf_point")
+                })?;
+                units_per_pdf_point = Some(value.parse::<f64>().map_err(|_| {
+                    ApiError::bad_request("units_per_pdf_point must be numeric")
+                })?);
+            }
+            "unit" => {
+                if unit.is_some() {
+                    return Err(ApiError::bad_request("unit must be supplied once"));
+                }
+                unit = Some(field.text().await.map_err(|_| {
+                    ApiError::bad_request("invalid unit")
+                })?);
+            }
+            "scale_uncertainty_percent" => {
+                if scale_uncertainty_percent.is_some() {
+                    return Err(ApiError::bad_request("scale_uncertainty_percent must be supplied once"));
+                }
+                let value = field.text().await.map_err(|_| {
+                    ApiError::bad_request("invalid scale_uncertainty_percent")
+                })?;
+                scale_uncertainty_percent = Some(value.parse::<f64>().map_err(|_| {
+                    ApiError::bad_request("scale_uncertainty_percent must be numeric")
+                })?);
+            }
+            _ => return Err(ApiError::bad_request("unexpected measurement field")),
+        }
+    }
+
+    let bytes = pdf.ok_or_else(|| ApiError::bad_request("PDF field 'file' is required"))?;
+    let units_per_pdf_point = units_per_pdf_point
+        .ok_or_else(|| ApiError::bad_request("units_per_pdf_point is required"))?;
+    let unit = unit.ok_or_else(|| ApiError::bad_request("unit is required"))?;
+    let scale_uncertainty_percent = scale_uncertainty_percent
+        .ok_or_else(|| ApiError::bad_request("scale_uncertainty_percent is required"))?;
+
+    let geometry = geometry::extract(&bytes).map_err(ApiError::bad_request)?;
+    let result = measurement::measure(
+        &geometry,
+        units_per_pdf_point,
+        &unit,
+        scale_uncertainty_percent,
+    )
+    .map_err(ApiError::bad_request)?;
     Ok(Json(result))
 }
 
@@ -610,6 +690,7 @@ fn build_app(state: AppState) -> Router {
         .route("/api/v1/pdf/geometry", post(extract_geometry))
         .route("/api/v1/pdf/text", post(extract_pdf_text))
         .route("/api/v1/pdf/vector-diff", post(compare_vector_geometry))
+        .route("/api/v1/pdf/measurements", post(measure_pdf_geometry))
         .route("/api/v1/projects", post(create_project).get(list_projects))
         .route(
             "/api/v1/projects/{project_id}/drawings",

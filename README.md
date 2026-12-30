@@ -15,6 +15,7 @@ Production hardening includes streamed PDF uploads with a 25 MiB per-file limit,
 - [Frontend](frontend/README.md)
 - [Rust backend and API operations](backend/README.md)
 - [Rust region-matching benchmark](experiments/rust-region-benchmark/README.md)
+- [No-card free preview deployment (Render + Neon)](docs/free-preview-deployment.md) — preview only; durable PDF object storage is not yet integrated.
 
 ## Run locally
 

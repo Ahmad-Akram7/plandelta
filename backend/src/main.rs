@@ -14,13 +14,15 @@ use std::{
 };
 
 use axum::{
-    extract::{DefaultBodyLimit, Multipart, Path as AxumPath, State},
-    http::StatusCode,
+    extract::{DefaultBodyLimit, Extension, Multipart, Path as AxumPath, Request, State},
+    http::{header::AUTHORIZATION, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
@@ -45,6 +47,24 @@ type TakeoffLineRow = (
 struct AppState {
     upload_dir: PathBuf,
     db: PgPool,
+}
+
+#[derive(Clone)]
+struct OrganizationContext {
+    id: Uuid,
+}
+
+#[derive(Deserialize)]
+struct CreateApiKeyRequest {
+    label: String,
+}
+
+#[derive(Serialize)]
+struct CreatedApiKeyResponse {
+    id: Uuid,
+    label: String,
+    secret: String,
+    warning: &'static str,
 }
 
 #[derive(Serialize)]
@@ -1390,6 +1410,132 @@ fn validate_pdf(filename: &str, bytes: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
+async fn authenticate(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    if request.uri().path() == "/health" {
+        return next.run(request).await;
+    }
+    let Some(header) = request
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return ApiError {
+            status: StatusCode::UNAUTHORIZED,
+            message: "a valid bearer API key is required".to_owned(),
+        }
+        .into_response();
+    };
+    let Some(token) = header.strip_prefix("Bearer ").map(str::trim) else {
+        return ApiError {
+            status: StatusCode::UNAUTHORIZED,
+            message: "a valid bearer API key is required".to_owned(),
+        }
+        .into_response();
+    };
+    if token.is_empty() || token.len() > 256 {
+        return ApiError {
+            status: StatusCode::UNAUTHORIZED,
+            message: "a valid bearer API key is required".to_owned(),
+        }
+        .into_response();
+    }
+    let digest = Sha256::digest(token.as_bytes()).to_vec();
+    let organization_id: Option<(Uuid,)> = match sqlx::query_as(
+        "SELECT organization_id FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
+    )
+    .bind(digest)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => return db_error(error).into_response(),
+    };
+    let Some((organization_id,)) = organization_id else {
+        return ApiError {
+            status: StatusCode::UNAUTHORIZED,
+            message: "a valid bearer API key is required".to_owned(),
+        }
+        .into_response();
+    };
+    request.extensions_mut().insert(OrganizationContext {
+        id: organization_id,
+    });
+    next.run(request).await
+}
+
+async fn create_api_key(
+    State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
+    Json(request): Json<CreateApiKeyRequest>,
+) -> Result<(StatusCode, Json<CreatedApiKeyResponse>), ApiError> {
+    let label = request.label.trim();
+    if label.is_empty() || label.len() > 100 {
+        return Err(ApiError::bad_request(
+            "API key label must contain 1 to 100 characters",
+        ));
+    }
+    let id = Uuid::new_v4();
+    let secret = format!("pd_live_{}", Uuid::new_v4().simple());
+    let digest = Sha256::digest(secret.as_bytes()).to_vec();
+    sqlx::query(
+        "INSERT INTO api_keys (id, organization_id, key_hash, label) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(id)
+    .bind(organization.id)
+    .bind(digest)
+    .bind(label)
+    .execute(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedApiKeyResponse {
+            id,
+            label: label.to_owned(),
+            secret,
+            warning: "Copy this key now. It cannot be retrieved again.",
+        }),
+    ))
+}
+
+async fn revoke_api_key(
+    State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
+    AxumPath(key_id): AxumPath<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let result = sqlx::query(
+        "UPDATE api_keys SET revoked_at = now()
+         WHERE id = $1 AND organization_id = $2 AND revoked_at IS NULL",
+    )
+    .bind(key_id)
+    .bind(organization.id)
+    .execute(&state.db)
+    .await
+    .map_err(db_error)?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::not_found("active API key not found"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn bootstrap_api_key(db: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
+    let token = env::var("PLANDELTA_BOOTSTRAP_API_KEY")
+        .map_err(|_| "PLANDELTA_BOOTSTRAP_API_KEY must be configured before starting the API")?;
+    if token.len() < 32 || token.len() > 256 {
+        return Err("PLANDELTA_BOOTSTRAP_API_KEY must contain 32 to 256 characters".into());
+    }
+    let digest = Sha256::digest(token.as_bytes()).to_vec();
+    sqlx::query(
+        "INSERT INTO api_keys (organization_id, key_hash, label)
+         VALUES ('00000000-0000-0000-0000-000000000001', $1, 'Bootstrap administrator')
+         ON CONFLICT (key_hash) DO NOTHING",
+    )
+    .bind(digest)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 fn build_app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -1414,6 +1560,8 @@ fn build_app(state: AppState) -> Router {
             post(create_boq_item_rate),
         )
         .route("/api/v1/cost-impact", post(calculate_cost_impact))
+        .route("/api/v1/api-keys", post(create_api_key))
+        .route("/api/v1/api-keys/{key_id}", delete(revoke_api_key))
         .route(
             "/api/v1/projects/{project_id}/drawings",
             post(create_drawing).get(list_drawings),
@@ -1446,12 +1594,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_url = env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/plandelta".to_owned());
     let db = connect_db(&database_url).await?;
+    bootstrap_api_key(&db).await?;
 
     let address = env::var("PLANDELTA_BIND").unwrap_or_else(|_| "127.0.0.1:3000".to_owned());
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("PlanDelta API listening on {}", listener.local_addr()?);
 
-    axum::serve(listener, build_app(AppState { upload_dir, db })).await?;
+    let state = AppState { upload_dir, db };
+    let app = build_app(state.clone()).layer(middleware::from_fn_with_state(state, authenticate));
+    axum::serve(listener, app).await?;
     Ok(())
 }
 

@@ -234,3 +234,26 @@ curl -X POST http://127.0.0.1:3000/api/v1/cost-impact \
 ```
 
 For each BOQ item, the service selects the latest rate in the requested currency effective on or before the as-of date. Missing takeoff mappings and missing rates return null monetary values with explicit statuses. Cost delta equals quantity delta multiplied by the selected rate; cost uncertainty equals quantity uncertainty multiplied by the same rate. Results are in minor currency units. Rate uncertainty, taxes, escalation, waste, currency conversion, and contractual terms are excluded. These are indicative estimates, not certified valuations, financial loss, invoices, or payment entitlements.
+
+
+## API key authentication
+
+The API now requires an `Authorization: Bearer <api-key>` header for every route except `GET /health`. Configure `PLANDELTA_BOOTSTRAP_API_KEY` before starting the service. It must contain 32–256 characters; it is hashed with SHA-256 and only the hash is stored. Do not commit the bootstrap key or place it in frontend source code.
+
+Create an additional key for the authenticated organization:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/api-keys \
+  -H "Authorization: Bearer $PLANDELTA_BOOTSTRAP_API_KEY" \
+  -H 'content-type: application/json' \
+  -d '{"label":"Estimator workstation"}'
+```
+
+The response contains the new secret once. Store it in a secret manager; it cannot be retrieved later. Revoke a key with:
+
+```sh
+curl -X DELETE http://127.0.0.1:3000/api/v1/api-keys/API_KEY_UUID \
+  -H "Authorization: Bearer $PLANDELTA_BOOTSTRAP_API_KEY"
+```
+
+Keys are organization-bound and revocable. This phase adds authentication context, but project-level tenant scoping is a separate follow-on change; do not expose this intermediate build as a multi-tenant production service. There is no user/password login, SSO, role hierarchy, rate limiting, or automated key rotation yet.

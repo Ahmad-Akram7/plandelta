@@ -113,3 +113,8 @@ Supported BOQ units are `mm`, `cm`, `m`, `in`, `ft`, and their squared area unit
 Add a rate to a BOQ item with `POST /api/v1/projects/{project_id}/boq-items/{boq_item_id}/rates`. Supply an uppercase three-letter currency code, an integer rate in the currency's minor unit per the BOQ item's declared unit, an effective date, and a source/quotation reference. Rates are effective-dated; the API does not infer or update rates. A second rate for the same item, currency, and effective date is rejected.
 
 Calculate a revision cost impact with `POST /api/v1/cost-impact`, supplying previous/current takeoff IDs, currency, and an as-of date. The service uses the latest explicit rate effective on or before that date. Rows with missing quantity mappings or missing rates return null cost values and an explicit status; they are never treated as zero. Cost values are returned in minor currency units and remain estimates, not certified valuations, financial loss, invoices, or payment entitlements. Rate uncertainty, taxes, escalation, waste, and commercial terms are not included.
+
+
+### API access
+
+The backend requires a bearer API key for all API routes except the health check. Set `PLANDELTA_BOOTSTRAP_API_KEY` as a deployment secret (32–256 characters) before startup. Keys are stored as SHA-256 hashes, can be revoked, and are returned only once when created. The current authentication phase provides an organization context but does not yet enforce project-level tenant isolation; this is not yet a multi-tenant production deployment.

@@ -60,10 +60,7 @@ function today(): string {
 
 function formatMinor(value: number | null, currency: string): string {
   if (value === null) return "Not calculated";
-  return `${currency} ${(value / 100).toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return `${currency} ${value.toLocaleString()} minor units`;
 }
 
 export default function BoqWorkspace() {

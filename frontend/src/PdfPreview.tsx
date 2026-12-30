@@ -33,10 +33,7 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
 
         loadingTask = pdfjsLib.getDocument({ data });
         const document = await loadingTask.promise;
-        if (cancelled) {
-          void document.destroy();
-          return;
-        }
+        if (cancelled) return;
 
         setPdfDocument(document);
         setPageCount(document.numPages);
@@ -61,7 +58,8 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
   }, [file]);
 
   useEffect(() => {
-    if (!pdfDocument) return;
+    const currentDocument = pdfDocument;
+    if (!currentDocument) return;
 
     let cancelled = false;
     let renderTask: pdfjsLib.RenderTask | undefined;
@@ -71,7 +69,7 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
       setError("");
 
       try {
-        const page = await pdfDocument.getPage(pageNumber);
+        const page = await currentDocument.getPage(pageNumber);
         if (cancelled) return;
 
         const baseViewport = page.getViewport({ scale: 1 });
@@ -85,7 +83,7 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
 
         canvas.width = Math.ceil(viewport.width);
         canvas.height = Math.ceil(viewport.height);
-        renderTask = page.render({ canvasContext: context, viewport });
+        renderTask = page.render({ canvas, canvasContext: context, viewport });
         await renderTask.promise;
 
         if (!cancelled) setLoading(false);

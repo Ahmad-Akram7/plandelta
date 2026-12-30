@@ -1210,6 +1210,19 @@ async fn calculate_cost_impact(
     if !costs::valid_date_shape(&request.as_of_date) {
         return Err(ApiError::bad_request("as_of_date must use YYYY-MM-DD"));
     }
+    let valid_date: Result<(), sqlx::Error> = sqlx::query("SELECT $1::date")
+        .bind(&request.as_of_date)
+        .execute(&state.db)
+        .await
+        .map(|_| ());
+    valid_date.map_err(|error| {
+        if let sqlx::Error::Database(ref db_error) = error {
+            if db_error.code().as_deref() == Some("22007") || db_error.code().as_deref() == Some("22008") {
+                return ApiError::bad_request("as_of_date is not a valid calendar date");
+            }
+        }
+        db_error(error)
+    })?;
     let previous: Option<(Uuid, i32)> = sqlx::query_as(
         "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
          JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",

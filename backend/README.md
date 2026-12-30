@@ -172,6 +172,7 @@ The migration `0002_boq_quantity_ledger.sql` adds project-scoped BOQ items, revi
 - `POST /api/v1/projects/{project_id}/boq-items`: create a BOQ item with `code`, `description`, and `unit`.
 - `GET /api/v1/projects/{project_id}/boq-items`: list the project's BOQ items.
 - `POST /api/v1/projects/{project_id}/revisions/{revision_id}/takeoffs`: create a saved takeoff for a stored revision.
+- `GET /api/v1/takeoffs/{takeoff_id}`: retrieve a saved takeoff and its path-level lines.
 - `POST /api/v1/quantity-delta`: compare two saved takeoffs from successive revisions of the same drawing.
 
 Create a BOQ item:

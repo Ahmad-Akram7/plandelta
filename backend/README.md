@@ -363,6 +363,11 @@ Run:
 ```sh
 docker compose --env-file .env.production -f compose.production.yaml up -d --build
 curl -fsS http://127.0.0.1:3000/ready
+
+PLANDELTA_API_URL=https://api.example.com \
+PLANDELTA_API_KEY=your-organization-key \
+PLANDELTA_ALLOWED_ORIGIN=https://your-frontend.example \
+bash scripts/smoke-test-production.sh
 ```
 
 The Compose template binds the API to host loopback for a host-level TLS reverse proxy. It does not provision a domain, certificate, firewall, managed database, secret manager, backup system, object storage, or monitoring. Before handling confidential drawings, configure HTTPS, restrict network access, establish tested database and upload-volume backups, define retention, and perform an independent security review. The PostgreSQL service is not published on a host port by the production template.

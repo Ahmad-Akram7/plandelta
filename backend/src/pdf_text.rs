@@ -1,4 +1,7 @@
-use lopdf::{content::{Content, Operation}, dictionary, Document, Object, Stream};
+use lopdf::{
+    content::{Content, Operation},
+    dictionary, Document, Object, Stream,
+};
 use serde::Serialize;
 
 const MAX_PAGES: usize = 500;
@@ -32,7 +35,9 @@ pub fn extract(bytes: &[u8]) -> Result<PdfTextDocument, String> {
         return Err("PDF contains no pages".to_owned());
     }
     if page_ids.len() > MAX_PAGES {
-        return Err(format!("PDF exceeds the {MAX_PAGES}-page text extraction limit"));
+        return Err(format!(
+            "PDF exceeds the {MAX_PAGES}-page text extraction limit"
+        ));
     }
 
     let mut pages = Vec::with_capacity(page_ids.len());
@@ -177,7 +182,10 @@ mod tests {
         let result = extract(&bytes).unwrap();
         assert_eq!(result.pages[0].status, "decoded");
         assert!(result.pages[0].chunks.iter().any(|chunk| {
-            chunk.text.as_deref().is_some_and(|text| text.contains("Page text"))
+            chunk
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("Page text"))
         }));
     }
 

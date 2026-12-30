@@ -4,7 +4,7 @@ PlanDelta is an evidence-backed construction drawing revision intelligence proje
 
 ## Current status
 
-The repository contains a React upload workspace connected to a Rust API backed by PostgreSQL, plus an isolated geometry benchmark. PDF intake, page-level text extraction, normalized vector-path extraction, and local browser PDF page preview are implemented. A local page-level visual comparison identifies candidate pixel-change regions and applies bounded translation, rotation, and uniform-scale registration. Saved comparisons are browser-local. Measurement, BOQ impact, authentication, and server-side review persistence remain unimplemented.
+The repository contains a React upload workspace connected to a Rust API backed by PostgreSQL, plus an isolated geometry benchmark. PDF intake, page-level text extraction, normalized vector-path extraction, calibrated path measurements, project BOQ item definitions, manually mapped revision takeoffs, and revision-to-revision quantity deltas are implemented. A local page-level visual comparison identifies candidate pixel-change regions and applies bounded translation, rotation, and uniform-scale registration. Saved visual comparisons remain browser-local. Authentication, tenant isolation, server-side visual review persistence, automatic BOQ classification, and cost impact remain unimplemented.
 
 - [Frontend](frontend/README.md)
 - [Rust backend](backend/README.md)
@@ -97,3 +97,12 @@ polygon areas, with propagated scale uncertainty. Curves are not measured;
 open or compound paths do not receive area values. This does not interpret
 stroke width, fill rules, clipping, symbols, text, or Form XObjects. Results
 are candidate geometric quantities only, not certified measurements or BOQ.
+
+
+### BOQ mapping and revision quantity deltas
+
+The API supports project-scoped BOQ item definitions and manually assigned measurement paths. Create items with `POST /api/v1/projects/{project_id}/boq-items`, then create an immutable-by-API takeoff for a stored revision with `POST /api/v1/projects/{project_id}/revisions/{revision_id}/takeoffs`. Each assignment identifies a page, extracted path index, BOQ item, and either `length` or `area`. The server measures the stored source PDF using the supplied calibration and converts compatible units before saving the takeoff.
+
+Compare two takeoffs from earlier and later revisions of the same drawing with `POST /api/v1/quantity-delta`. A quantity delta is returned only when an item is mapped in both takeoffs; a missing mapping is explicitly marked and is never interpreted as zero. Delta uncertainty is the conservative sum of the two takeoff uncertainties.
+
+Supported BOQ units are `mm`, `cm`, `m`, `in`, `ft`, and their squared area units (`mm2`, `cm2`, `m2`, `in2`, `ft2`). Only explicitly assigned supported path geometry is included. Geometry coverage remains partial, and the result is not a certified takeoff, engineering approval, or cost impact. No rates or monetary values are inferred.

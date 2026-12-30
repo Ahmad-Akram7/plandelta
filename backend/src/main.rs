@@ -781,6 +781,7 @@ async fn list_revisions(
 
 async fn create_boq_item(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(project_id): AxumPath<Uuid>,
     Json(request): Json<boq::CreateBoqItemRequest>,
 ) -> Result<(StatusCode, Json<boq::BoqItemResponse>), ApiError> {
@@ -798,19 +799,23 @@ async fn create_boq_item(
     }
     if !boq::valid_boq_unit(&request.unit) {
         return Err(ApiError::bad_request(
-            "BOQ unit must be a supported length (mm, cm, m, in, ft) or area (mm2, cm2, m2, in2, ft2) unit",
+            "BOQ unit must be a supported length or area unit",
         ));
     }
-    let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO boq_items (project_id, code, description, unit) VALUES ($1, $2, $3, $4) RETURNING id",
+    let id: Option<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO boq_items (project_id, code, description, unit)
+         SELECT id, $2, $3, $4 FROM projects WHERE id = $1 AND organization_id = $5
+         RETURNING id",
     )
     .bind(project_id)
     .bind(code)
     .bind(description)
     .bind(&request.unit)
-    .fetch_one(&state.db)
+    .bind(organization.id)
+    .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
+    let (id,) = id.ok_or_else(|| ApiError::not_found("project not found"))?;
     Ok((
         StatusCode::CREATED,
         Json(boq::BoqItemResponse {
@@ -825,12 +830,16 @@ async fn create_boq_item(
 
 async fn list_boq_items(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(project_id): AxumPath<Uuid>,
 ) -> Result<Json<Vec<boq::BoqItemResponse>>, ApiError> {
     let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
-        "SELECT id, code, description, unit FROM boq_items WHERE project_id = $1 ORDER BY code",
+        "SELECT i.id, i.code, i.description, i.unit FROM boq_items i
+         JOIN projects p ON p.id = i.project_id
+         WHERE i.project_id = $1 AND p.organization_id = $2 ORDER BY i.code",
     )
     .bind(project_id)
+    .bind(organization.id)
     .fetch_all(&state.db)
     .await
     .map_err(db_error)?;
@@ -849,6 +858,7 @@ async fn list_boq_items(
 
 async fn create_quantity_takeoff(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath((project_id, revision_id)): AxumPath<(Uuid, Uuid)>,
     Json(request): Json<boq::CreateTakeoffRequest>,
 ) -> Result<(StatusCode, Json<boq::TakeoffResponse>), ApiError> {
@@ -860,10 +870,12 @@ async fn create_quantity_takeoff(
 
     let storage_path: Option<(String,)> = sqlx::query_as(
         "SELECT r.storage_path FROM revisions r JOIN drawings d ON d.id = r.drawing_id
-         WHERE r.id = $1 AND d.project_id = $2",
+         JOIN projects p ON p.id = d.project_id
+         WHERE r.id = $1 AND d.project_id = $2 AND p.organization_id = $3",
     )
     .bind(revision_id)
     .bind(project_id)
+    .bind(organization.id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
@@ -887,8 +899,13 @@ async fn create_quantity_takeoff(
     .map_err(ApiError::bad_request)?;
 
     let item_rows: Vec<(Uuid, String, String, String)> =
-        sqlx::query_as("SELECT id, code, description, unit FROM boq_items WHERE project_id = $1")
+        sqlx::query_as(
+            "SELECT i.id, i.code, i.description, i.unit FROM boq_items i
+             JOIN projects p ON p.id = i.project_id
+             WHERE i.project_id = $1 AND p.organization_id = $2",
+        )
             .bind(project_id)
+            .bind(organization.id)
             .fetch_all(&state.db)
             .await
             .map_err(db_error)?;

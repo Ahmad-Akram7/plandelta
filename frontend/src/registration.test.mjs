@@ -62,7 +62,7 @@ function transformRaster(source, width, height, dx, dy, scale, rotationDegrees) 
       const targetX = Math.round(centerX + cosine * centeredX - sine * centeredY + dx);
       const targetY = Math.round(centerY + sine * centeredX + cosine * centeredY + dy);
       if (targetX >= 0 && targetX < width && targetY >= 0 && targetY < height) {
-        target[targetY * width + targetX] = source[y * width + x];
+        if (source[y * width + x] < 255) target[targetY * width + targetX] = 0;
       }
     }
   }

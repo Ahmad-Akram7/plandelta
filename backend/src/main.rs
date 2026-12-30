@@ -27,6 +27,8 @@ use uuid::Uuid;
 const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 const DEFAULT_PROJECT_NAME: &str = "Default";
 
+type TakeoffLineRow = (Uuid, Uuid, String, String, i32, i32, String, f64, f64, String);
+
 #[derive(Clone)]
 struct AppState {
     upload_dir: PathBuf,
@@ -948,18 +950,7 @@ async fn get_quantity_takeoff(
         scale_uncertainty_percent,
         geometry_coverage,
     ) = header.ok_or_else(|| ApiError::not_found("takeoff not found"))?;
-    let rows: Vec<(
-        Uuid,
-        Uuid,
-        String,
-        String,
-        i32,
-        i32,
-        String,
-        f64,
-        f64,
-        String,
-    )> = sqlx::query_as(
+    let rows: Vec<TakeoffLineRow> = sqlx::query_as(
         "SELECT l.id, l.boq_item_id, i.code, i.description, l.page_number, l.path_index,
                 l.measurement_kind, l.quantity, l.uncertainty, l.unit
          FROM quantity_takeoff_lines l JOIN boq_items i ON i.id = l.boq_item_id

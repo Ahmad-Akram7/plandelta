@@ -52,3 +52,12 @@ The backend exposes `POST /api/v1/pdf/geometry` for basic vector path extraction
 Path coordinates are transformed into CropBox-relative, top-left page space,
 with page rotations of 0, 90, 180 or 270 degrees applied. Values are in PDF
 points; this endpoint does not calculate quantities or compare revisions.
+
+
+### PDF text extraction API
+
+The backend exposes `POST /api/v1/pdf/text` for page-level text extraction.
+It uses lopdf's inherited page-resource and font-encoding support. Each page
+reports decoded chunks separately from undecodable chunks. The current lopdf
+0.38 implementation does not traverse Form XObjects. Text coordinates, bounding
+boxes, and quantity measurements are not provided by this endpoint.

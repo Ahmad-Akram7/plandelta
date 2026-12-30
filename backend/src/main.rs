@@ -200,9 +200,10 @@ async fn measure_pdf_geometry(
                     .text()
                     .await
                     .map_err(|_| ApiError::bad_request("invalid units_per_pdf_point"))?;
-                units_per_pdf_point = Some(value.parse::<f64>().map_err(|_| {
-                    ApiError::bad_request("units_per_pdf_point must be numeric")
-                })?);
+                units_per_pdf_point =
+                    Some(value.parse::<f64>().map_err(|_| {
+                        ApiError::bad_request("units_per_pdf_point must be numeric")
+                    })?);
             }
             "unit" => {
                 if unit.is_some() {

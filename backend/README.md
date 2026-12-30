@@ -315,3 +315,10 @@ curl -X POST http://127.0.0.1:3000/api/v1/comparison-sessions \
 List sessions with `GET /api/v1/comparison-sessions`, retrieve a session and its latest candidate statuses with `GET /api/v1/comparison-sessions/{session_id}`, and append a review decision with `POST /api/v1/comparison-sessions/{session_id}/candidates/{candidate_key}/reviews` using `{"status":"confirmed"}`, `{"status":"rejected"}`, or `{"status":"pending"}` (reset).
 
 Session metadata, candidate geometry, and review events are append-only through database triggers. Each review event records its timestamp and acting API key. Candidate status is the latest appended event; prior decisions remain queryable in the database. Original PDFs and rendered preview images are not stored by this feature. This is an application-level append-only record, not a cryptographically tamper-proof or independently notarized audit ledger.
+
+
+## Geometry extraction validation
+
+The vector path parser validates the operand arity and finiteness of supported path-construction operators, rejects line/curve commands without a current point, and rejects unbalanced graphics-state `q`/`Q` operations. Coordinates are checked again after page-space normalization to prevent non-finite geometry from entering vector comparison or takeoff workflows.
+
+Form XObject traversal remains unsupported and is reported through the unsupported-operator inventory. Clipping paths, stroke width/cap/join, paint colors, text, symbols, and complete rendering semantics are still not reconstructed. The parser's supported geometry must not be interpreted as complete PDF drawing coverage.

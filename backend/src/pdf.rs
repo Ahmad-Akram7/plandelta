@@ -42,13 +42,12 @@ pub enum PdfOperand {
 }
 
 const PATH_OPERATORS: &[&str] = &[
-    "m", "l", "c", "v", "y", "h", "re", "S", "s", "f", "F", "f*", "B", "B*",
-    "b", "b*", "n", "w", "J", "j", "M", "d", "ri", "i", "gs", "q", "Q", "cm",
-    "Do", "sh",
+    "m", "l", "c", "v", "y", "h", "re", "S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "n", "w",
+    "J", "j", "M", "d", "ri", "i", "gs", "q", "Q", "cm", "Do", "sh",
 ];
 const TEXT_OPERATORS: &[&str] = &[
-    "BT", "ET", "Tc", "Tw", "Tz", "TL", "Tf", "Tr", "Ts", "Td", "TD", "Tm",
-    "T*", "Tj", "TJ", "'", "\"",
+    "BT", "ET", "Tc", "Tw", "Tz", "TL", "Tf", "Tr", "Ts", "Td", "TD", "Tm", "T*", "Tj", "TJ", "'",
+    "\"",
 ];
 
 pub fn inspect(bytes: &[u8]) -> Result<PdfDocumentInfo, String> {
@@ -69,8 +68,7 @@ pub fn inspect(bytes: &[u8]) -> Result<PdfDocumentInfo, String> {
             .get_dictionary(page_id)
             .map_err(|_| "PDF page dictionary is invalid".to_owned())?;
         let media_box = page_box(&document, page_id, b"MediaBox")?;
-        let crop_box = page_box(&document, page_id, b"CropBox")
-            .or_else(|_| Ok(media_box))?;
+        let crop_box = page_box(&document, page_id, b"CropBox").or_else(|_| Ok(media_box))?;
         let rotation_degrees = inherited_page_value(&document, page_id, b"Rotate")
             .ok()
             .and_then(|value| object_number(&value))
@@ -101,7 +99,11 @@ pub fn inspect(bytes: &[u8]) -> Result<PdfDocumentInfo, String> {
     })
 }
 
-fn inherited_page_value(document: &Document, page_id: (u32, u16), key: &[u8]) -> lopdf::Result<Object> {
+fn inherited_page_value(
+    document: &Document,
+    page_id: (u32, u16),
+    key: &[u8],
+) -> lopdf::Result<Object> {
     let mut current = page_id;
     let mut visited = HashSet::new();
     loop {
@@ -196,10 +198,8 @@ mod tests {
                 Operation::new("Q", vec![]),
             ],
         };
-        let content_id = document.add_object(Stream::new(
-            dictionary! {},
-            content.encode().unwrap(),
-        ));
+        let content_id =
+            document.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
         let page_id = document.add_object(dictionary! {
             "Type" => "Page",
             "Parent" => pages_id,
@@ -229,8 +229,14 @@ mod tests {
         let result = inspect(&one_page_pdf()).unwrap();
         assert_eq!(result.page_count, 1);
         assert_eq!(result.pages[0].media_box, [0.0, 0.0, 595.0, 842.0]);
-        assert!(result.pages[0].operators.iter().any(|op| op.operator == "m"));
-        assert!(result.pages[0].operators.iter().any(|op| op.operator == "Tj"));
+        assert!(result.pages[0]
+            .operators
+            .iter()
+            .any(|op| op.operator == "m"));
+        assert!(result.pages[0]
+            .operators
+            .iter()
+            .any(|op| op.operator == "Tj"));
     }
 
     #[test]

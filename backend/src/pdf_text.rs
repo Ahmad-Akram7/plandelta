@@ -36,7 +36,9 @@ pub fn extract(bytes: &[u8]) -> Result<PdfTextDocument, String> {
         return Err("PDF contains no pages".to_owned());
     }
     if page_numbers.len() > MAX_PAGES {
-        return Err(format!("PDF exceeds the {MAX_PAGES}-page text extraction limit"));
+        return Err(format!(
+            "PDF exceeds the {MAX_PAGES}-page text extraction limit"
+        ));
     }
 
     let mut pages = Vec::with_capacity(page_numbers.len());
@@ -51,7 +53,9 @@ pub fn extract(bytes: &[u8]) -> Result<PdfTextDocument, String> {
             .map_err(|_| "PDF page content could not be decoded".to_owned())?;
         operation_count = operation_count.saturating_add(content.operations.len());
         if operation_count > MAX_OPERATIONS {
-            return Err(format!("PDF exceeds the {MAX_OPERATIONS}-operator text extraction limit"));
+            return Err(format!(
+                "PDF exceeds the {MAX_OPERATIONS}-operator text extraction limit"
+            ));
         }
 
         let chunks = document.extract_text_chunks_with_limit(
@@ -164,10 +168,7 @@ mod tests {
                 operations: vec![Operation::new("Do", vec!["Fm1".into()])],
             };
             (
-                document.add_object(Stream::new(
-                    dictionary! {},
-                    page_content.encode().unwrap(),
-                )),
+                document.add_object(Stream::new(dictionary! {}, page_content.encode().unwrap())),
                 dictionary! {
                     "XObject" => dictionary! { "Fm1" => form_id },
                 },
@@ -222,7 +223,10 @@ mod tests {
         let result = extract(&text_pdf(false)).unwrap();
         assert_eq!(result.pages[0].status, "decoded");
         assert!(result.pages[0].chunks.iter().any(|chunk| {
-            chunk.text.as_deref().is_some_and(|text| text.contains("Page text"))
+            chunk
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("Page text"))
         }));
     }
 
@@ -231,7 +235,10 @@ mod tests {
         let result = extract(&text_pdf(true)).unwrap();
         assert_eq!(result.pages[0].status, "decoded");
         assert!(result.pages[0].chunks.iter().any(|chunk| {
-            chunk.text.as_deref().is_some_and(|text| text.contains("Form text"))
+            chunk
+                .text
+                .as_deref()
+                .is_some_and(|text| text.contains("Form text"))
         }));
     }
 

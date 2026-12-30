@@ -1,4 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  deleteComparisonSession,
+  listComparisonSessions,
+  loadComparisonSession,
+  saveComparisonSession,
+  type ComparisonSession,
+  type ReviewStatus,
+} from "./comparison-store";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { estimateTranslation } from "./registration";
@@ -274,7 +282,63 @@ export default function RevisionCompare() {
   const [newFile, setNewFile] = useState<File | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [comparison, setComparison] = useState<Comparison | null>(null);
-  const [reviewStatuses, setReviewStatuses] = useState<Record<string, "pending" | "confirmed" | "rejected">>({});
+  const [reviewStatuses, setReviewStatuses] = useState<Record<string, ReviewStatus>>({});
+  const [savedSessions, setSavedSessions] = useState<ComparisonSession<Comparison>[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState("");
+  const [storageError, setStorageError] = useState("");
+
+  useEffect(() => {
+    listComparisonSessions<Comparison>()
+      .then(setSavedSessions)
+      .catch(() => setStorageError("Saved sessions are unavailable in this browser."));
+  }, []);
+
+  async function saveCurrentSession() {
+    if (!comparison) return;
+    const id = selectedSessionId || crypto.randomUUID();
+    const session: ComparisonSession<Comparison> = {
+      id,
+      savedAt: Date.now(),
+      title: `${oldFile?.name ?? "Previous PDF"} → ${newFile?.name ?? "New PDF"} · Page ${comparison.pageNumber}`,
+      comparison,
+      reviewStatuses,
+    };
+    try {
+      await saveComparisonSession(session);
+      setSavedSessions(await listComparisonSessions<Comparison>());
+      setSelectedSessionId(id);
+      setStorageError("");
+    } catch {
+      setStorageError("Could not save this session. Check available browser storage.");
+    }
+  }
+
+  async function restoreSession(id: string) {
+    if (!id) return;
+    try {
+      const session = await loadComparisonSession<Comparison>(id);
+      if (!session) return;
+      setComparison(session.comparison);
+      setReviewStatuses(session.reviewStatuses);
+      setPageNumber(session.comparison.pageNumber);
+      setSelectedSessionId(id);
+      setError("");
+      setStorageError("");
+    } catch {
+      setStorageError("Could not load this saved session.");
+    }
+  }
+
+  async function removeSession() {
+    if (!selectedSessionId) return;
+    try {
+      await deleteComparisonSession(selectedSessionId);
+      setSavedSessions(await listComparisonSessions<Comparison>());
+      setSelectedSessionId("");
+    } catch {
+      setStorageError("Could not delete this saved session.");
+    }
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -357,10 +421,27 @@ export default function RevisionCompare() {
       </div>
 
       {error && <p className="feedback error" role="alert">{error}</p>}
+      <div className="saved-session-controls">
+        <label>
+          <span>Saved comparison sessions</span>
+          <select value={selectedSessionId} onChange={(event) => setSelectedSessionId(event.currentTarget.value)}>
+            <option value="">Choose a saved session</option>
+            {savedSessions.map((session) => (
+              <option key={session.id} value={session.id}>
+                {session.title} · {new Date(session.savedAt).toLocaleString()}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" onClick={() => void restoreSession(selectedSessionId)} disabled={!selectedSessionId}>Load</button>
+        <button type="button" onClick={() => void removeSession()} disabled={!selectedSessionId}>Delete</button>
+      </div>
+      {storageError && <p className="feedback error" role="alert">{storageError}</p>}
 
       {comparison && (
         <div className="comparison-result" aria-live="polite">
           <div className="comparison-summary">
+            <button type="button" onClick={() => void saveCurrentSession()}>Save session</button>
             <strong>Page {comparison.pageNumber}</strong>
             <span>{comparison.regions.length} candidate regions</span>
             <span>{comparison.changedPercent.toFixed(2)}% pixels changed</span>

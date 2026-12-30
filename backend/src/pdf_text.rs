@@ -1,7 +1,12 @@
-use lopdf::{content::{Content, Operation}, dictionary, Document, Object, Stream};
+use lopdf::{
+    content::{Content, Operation},
+    dictionary, Document, Object, Stream,
+};
 use serde::Serialize;
 
 const MAX_PAGES: usize = 500;
+const MAX_OPERATIONS: usize = 100_000;
+const MAX_DECOMPRESSED_BYTES_PER_PAGE: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct PdfTextDocument {
@@ -35,8 +40,24 @@ pub fn extract(bytes: &[u8]) -> Result<PdfTextDocument, String> {
     }
 
     let mut pages = Vec::with_capacity(page_numbers.len());
+    let mut operation_count = 0usize;
+    let page_ids = document.get_pages();
     for page_number in page_numbers {
-        let chunks = document.extract_text_chunks(&[page_number]);
+        let page_id = page_ids[&page_number];
+        let content_bytes = document
+            .get_page_content_with_limit(page_id, MAX_DECOMPRESSED_BYTES_PER_PAGE)
+            .map_err(|_| "PDF page content exceeds the processing limit".to_owned())?;
+        let content = Content::decode(&content_bytes)
+            .map_err(|_| "PDF page content could not be decoded".to_owned())?;
+        operation_count = operation_count.saturating_add(content.operations.len());
+        if operation_count > MAX_OPERATIONS {
+            return Err(format!("PDF exceeds the {MAX_OPERATIONS}-operator text extraction limit"));
+        }
+
+        let chunks = document.extract_text_chunks_with_limit(
+            &[page_number],
+            MAX_DECOMPRESSED_BYTES_PER_PAGE,
+        );
         let has_text = chunks
             .iter()
             .any(|chunk| chunk.as_ref().is_ok_and(|text| !text.is_empty()));

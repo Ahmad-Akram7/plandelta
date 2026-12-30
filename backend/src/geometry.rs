@@ -206,13 +206,19 @@ fn paths(ops: &[Operation]) -> Result<PathExtraction, String> {
             }
             "m" if v.len() == 2 => {
                 let point = m.point(v[0], v[1]);
-                cur.push(PathSegment::MoveTo { x: point.0, y: point.1 });
+                cur.push(PathSegment::MoveTo {
+                    x: point.0,
+                    y: point.1,
+                });
                 current_point = Some(point);
                 subpath_start = Some(point);
             }
             "l" if v.len() == 2 => {
                 let point = m.point(v[0], v[1]);
-                cur.push(PathSegment::LineTo { x: point.0, y: point.1 });
+                cur.push(PathSegment::LineTo {
+                    x: point.0,
+                    y: point.1,
+                });
                 current_point = Some(point);
             }
             "c" if v.len() == 6 => {
@@ -258,7 +264,10 @@ fn paths(ops: &[Operation]) -> Result<PathExtraction, String> {
             }
             "re" if v.len() == 4 => {
                 let first = m.point(v[0], v[1]);
-                cur.push(PathSegment::MoveTo { x: first.0, y: first.1 });
+                cur.push(PathSegment::MoveTo {
+                    x: first.0,
+                    y: first.1,
+                });
                 for (x, y) in [
                     (v[0] + v[2], v[1]),
                     (v[0] + v[2], v[1] + v[3]),
@@ -296,9 +305,8 @@ fn paths(ops: &[Operation]) -> Result<PathExtraction, String> {
             // These operators affect clipping, painting, or invoked XObjects. The
             // path coordinates remain extractable, but their rendered semantics
             // are not represented by this geometry API.
-            "w" | "J" | "j" | "M" | "d" | "ri" | "i" | "gs" | "Do" | "sh"
-            | "W" | "W*" | "G" | "g" | "RG" | "rg" | "K" | "k" | "CS" | "cs"
-            | "SC" | "SCN" | "sc" | "scn" => {
+            "w" | "J" | "j" | "M" | "d" | "ri" | "i" | "gs" | "Do" | "sh" | "W" | "W*" | "G"
+            | "g" | "RG" | "rg" | "K" | "k" | "CS" | "cs" | "SC" | "SCN" | "sc" | "scn" => {
                 unsupported_operators.insert(op.operator.clone());
                 unsupported_geometry_operator_count += 1;
             }
@@ -449,13 +457,23 @@ mod tests {
         assert!(matches!(
             segments[1],
             PathSegment::CurveTo {
-                x1: 10.0, y1: 80.0, x2: 30.0, y2: 60.0, x3: 50.0, y3: 40.0
+                x1: 10.0,
+                y1: 80.0,
+                x2: 30.0,
+                y2: 60.0,
+                x3: 50.0,
+                y3: 40.0
             }
         ));
         assert!(matches!(
             segments[2],
             PathSegment::CurveTo {
-                x1: 60.0, y1: 70.0, x2: 80.0, y2: 80.0, x3: 80.0, y3: 80.0
+                x1: 60.0,
+                y1: 70.0,
+                x2: 80.0,
+                y2: 80.0,
+                x3: 80.0,
+                y3: 80.0
             }
         ));
     }

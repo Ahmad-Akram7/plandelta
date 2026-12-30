@@ -388,34 +388,39 @@ async fn health() -> Json<HealthResponse> {
     })
 }
 
-async fn get_or_create_default_project(db: &PgPool) -> Result<Uuid, sqlx::Error> {
-    if let Some((id,)) = sqlx::query_as::<_, (Uuid,)>("SELECT id FROM projects WHERE name = $1")
-        .bind(DEFAULT_PROJECT_NAME)
-        .fetch_optional(db)
-        .await?
-    {
-        return Ok(id);
-    }
-    let (id,): (Uuid,) = sqlx::query_as("INSERT INTO projects (name) VALUES ($1) RETURNING id")
-        .bind(DEFAULT_PROJECT_NAME)
-        .fetch_one(db)
-        .await?;
+async fn get_or_create_default_project(
+    db: &PgPool,
+    organization_id: Uuid,
+) -> Result<Uuid, sqlx::Error> {
+    let (id,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO projects (organization_id, name) VALUES ($1, $2)
+         ON CONFLICT (organization_id, name) DO UPDATE SET name = EXCLUDED.name
+         RETURNING id",
+    )
+    .bind(organization_id)
+    .bind(DEFAULT_PROJECT_NAME)
+    .fetch_one(db)
+    .await?;
     Ok(id)
 }
 
 async fn create_project(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     Json(request): Json<CreateProjectRequest>,
 ) -> Result<(StatusCode, Json<ProjectResponse>), ApiError> {
     let name = request.name.trim();
     if name.is_empty() {
         return Err(ApiError::bad_request("project name must not be empty"));
     }
-    let (id,): (Uuid,) = sqlx::query_as("INSERT INTO projects (name) VALUES ($1) RETURNING id")
-        .bind(name)
-        .fetch_one(&state.db)
-        .await
-        .map_err(db_error)?;
+    let (id,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO projects (organization_id, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(organization.id)
+    .bind(name)
+    .fetch_one(&state.db)
+    .await
+    .map_err(db_error)?;
     Ok((
         StatusCode::CREATED,
         Json(ProjectResponse {
@@ -427,11 +432,15 @@ async fn create_project(
 
 async fn list_projects(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
 ) -> Result<Json<Vec<ProjectResponse>>, ApiError> {
-    let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM projects ORDER BY name")
-        .fetch_all(&state.db)
-        .await
-        .map_err(db_error)?;
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, name FROM projects WHERE organization_id = $1 ORDER BY name",
+    )
+    .bind(organization.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
     Ok(Json(
         rows.into_iter()
             .map(|(id, name)| ProjectResponse { id, name })
@@ -441,6 +450,7 @@ async fn list_projects(
 
 async fn create_drawing(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(project_id): AxumPath<Uuid>,
     Json(request): Json<CreateDrawingRequest>,
 ) -> Result<(StatusCode, Json<DrawingResponse>), ApiError> {
@@ -448,13 +458,18 @@ async fn create_drawing(
     if name.is_empty() {
         return Err(ApiError::bad_request("drawing name must not be empty"));
     }
-    let (id,): (Uuid,) =
-        sqlx::query_as("INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id")
-            .bind(project_id)
-            .bind(name)
-            .fetch_one(&state.db)
-            .await
-            .map_err(db_error)?;
+    let id: Option<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO drawings (project_id, name)
+         SELECT id, $2 FROM projects WHERE id = $1 AND organization_id = $3
+         RETURNING id",
+    )
+    .bind(project_id)
+    .bind(name)
+    .bind(organization.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let (id,) = id.ok_or_else(|| ApiError::not_found("project not found"))?;
     Ok((
         StatusCode::CREATED,
         Json(DrawingResponse {
@@ -467,14 +482,20 @@ async fn create_drawing(
 
 async fn list_drawings(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(project_id): AxumPath<Uuid>,
 ) -> Result<Json<Vec<DrawingResponse>>, ApiError> {
-    let rows: Vec<(Uuid, String)> =
-        sqlx::query_as("SELECT id, name FROM drawings WHERE project_id = $1 ORDER BY name")
-            .bind(project_id)
-            .fetch_all(&state.db)
-            .await
-            .map_err(db_error)?;
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT d.id, d.name FROM drawings d
+         JOIN projects p ON p.id = d.project_id
+         WHERE d.project_id = $1 AND p.organization_id = $2
+         ORDER BY d.name",
+    )
+    .bind(project_id)
+    .bind(organization.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
     Ok(Json(
         rows.into_iter()
             .map(|(id, name)| DrawingResponse {
@@ -486,8 +507,6 @@ async fn list_drawings(
     ))
 }
 
-/// Reads exactly one PDF field named "file" out of a multipart request,
-/// validating it the same way regardless of which endpoint called it.
 async fn extract_single_pdf(
     mut multipart: Multipart,
 ) -> Result<(String, axum::body::Bytes), ApiError> {

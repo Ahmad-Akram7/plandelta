@@ -4,7 +4,7 @@ PlanDelta is an evidence-backed construction drawing revision intelligence proje
 
 ## Current status
 
-The repository contains a working first vertical slice: a React upload workspace connected to a Rust API backed by PostgreSQL, plus an isolated geometry benchmark. PDF intake, with a projects/drawings/revisions data model, is implemented; basic vector PDF content inspection is now available through a backend endpoint; page rendering, revision comparison, coordinate normalization, measurement, BOQ impact, and authentication are not implemented yet.
+The repository contains a React upload workspace connected to a Rust API backed by PostgreSQL, plus an isolated geometry benchmark. PDF intake, page-level text extraction, normalized vector-path extraction, and local browser PDF page preview are implemented. Revision comparison, measurement, BOQ impact, and authentication are not implemented yet.
 
 - [Frontend](frontend/README.md)
 - [Rust backend](backend/README.md)

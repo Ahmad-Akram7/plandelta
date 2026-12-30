@@ -27,7 +27,6 @@ The Vite development server binds to `127.0.0.1` and proxies `/health` and
 
 ## Current scope
 
-The interface selects, validates basic file properties, and uploads one PDF.
-The server performs the authoritative size and PDF-header checks. A successful
-upload means the file was stored; it does not mean the drawing was parsed,
-rendered, compared, or measured.
+The interface selects and validates a PDF, renders its pages locally in the browser with PDF.js, and uploads the original file. Page navigation is available in the preview. The preview does not create server-side thumbnails or persist rendered pages.
+
+The server performs the authoritative size and PDF-header checks. A successful upload means the file was stored; it does not mean the drawing was compared or measured.

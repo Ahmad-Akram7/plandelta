@@ -5,7 +5,8 @@ use serde::Serialize;
 
 use crate::geometry::{self, GeometryDocument, GeometryPage, VectorPath};
 
-const COORDINATE_TOLERANCE_POINTS: f64 = 0.1;
+const COORDINATE_QUANTIZATION_POINTS: f64 = 0.1;
+const PAGE_DIMENSION_TOLERANCE_POINTS: f64 = 0.01;
 
 #[derive(Debug, Serialize)]
 pub struct VectorComparison {
@@ -14,7 +15,7 @@ pub struct VectorComparison {
     pub removed_path_count: usize,
     pub pages: Vec<VectorPageComparison>,
     pub geometry_coverage: &'static str,
-    pub coordinate_tolerance_points: f64,
+    pub coordinate_quantization_points: f64,
     pub caveat: &'static str,
 }
 
@@ -71,7 +72,7 @@ pub fn compare_documents(
         removed_path_count,
         pages,
         geometry_coverage: "partial",
-        coordinate_tolerance_points: COORDINATE_TOLERANCE_POINTS,
+        coordinate_quantization_points: COORDINATE_QUANTIZATION_POINTS,
         caveat: "Compares extracted path geometry only. Form XObjects, clipping, stroke, color, and other unsupported graphics semantics are not compared. Moved or reshaped paths are reported as removed and added. Review against the source drawings; this is not an engineering approval or measurement.",
     })
 }
@@ -86,8 +87,8 @@ fn validate_page_pair(previous: &GeometryPage, current: &GeometryPage) -> Result
             previous.page_number
         ));
     }
-    if (previous.width - current.width).abs() > COORDINATE_TOLERANCE_POINTS
-        || (previous.height - current.height).abs() > COORDINATE_TOLERANCE_POINTS
+    if (previous.width - current.width).abs() > PAGE_DIMENSION_TOLERANCE_POINTS
+        || (previous.height - current.height).abs() > PAGE_DIMENSION_TOLERANCE_POINTS
     {
         return Err(format!(
             "page {} has different normalized page dimensions",
@@ -186,7 +187,7 @@ fn path_signature(path: &VectorPath) -> Result<String, String> {
 }
 
 fn quantize(value: f64) -> Result<i64, String> {
-    let scaled = value / COORDINATE_TOLERANCE_POINTS;
+    let scaled = value / COORDINATE_QUANTIZATION_POINTS;
     if !scaled.is_finite() || scaled < i64::MIN as f64 || scaled > i64::MAX as f64 {
         return Err("path contains a coordinate outside the supported comparison range".to_owned());
     }

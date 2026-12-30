@@ -136,28 +136,34 @@ pub struct Aggregate {
 pub fn delta_rows(
     previous: BTreeMap<Uuid, Aggregate>,
     current: BTreeMap<Uuid, Aggregate>,
-) -> BTreeMap<Uuid, (Option<Aggregate>, Option<Aggregate>, Option<f64>, Option<f64>, &'static str)> {
+) -> Result<
+    BTreeMap<Uuid, (Option<Aggregate>, Option<Aggregate>, Option<f64>, Option<f64>, &'static str)>,
+    String,
+> {
     let mut ids = previous.keys().chain(current.keys()).copied().collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
 
-    ids.into_iter()
+    Ok(ids.into_iter()
         .map(|id| {
             let old = previous.get(&id).copied();
             let new = current.get(&id).copied();
             let (delta, uncertainty, status) = match (old, new) {
-                (Some(old), Some(new)) => (
-                    Some(new.quantity - old.quantity),
-                    Some(old.uncertainty + new.uncertainty),
-                    "comparable",
-                ),
+                (Some(old), Some(new)) => {
+                    let delta = new.quantity - old.quantity;
+                    let uncertainty = old.uncertainty + new.uncertainty;
+                    if !delta.is_finite() || !uncertainty.is_finite() {
+                        return Err("quantity delta exceeds the supported numeric range".to_owned());
+                    }
+                    (Some(delta), Some(uncertainty), "comparable")
+                },
                 (None, Some(_)) => (None, None, "missing_previous_mapping"),
                 (Some(_), None) => (None, None, "missing_current_mapping"),
                 (None, None) => unreachable!(),
             };
             (id, (old, new, delta, uncertainty, status))
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
@@ -188,7 +194,7 @@ mod tests {
                 uncertainty: 0.2,
             },
         )]);
-        let row = delta_rows(previous, current).remove(&id).unwrap();
+        let row = delta_rows(previous, current).unwrap().remove(&id).unwrap();
         assert_eq!(row.0, None);
         assert_eq!(row.2, None);
         assert_eq!(row.4, "missing_previous_mapping");

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import PdfPreview from "./PdfPreview";
 
 type UploadResult = {
   id: string;
@@ -151,6 +152,8 @@ export default function App() {
             {file ? formatBytes(file.size) : "or click to browse your files"}
           </span>
         </button>
+        {file && <PdfPreview file={file} />}
+
         <input
           ref={inputRef}
           className="visually-hidden"

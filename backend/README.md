@@ -163,3 +163,50 @@ The extractor does not interpret stroke width, fill rules, clipping, symbols,
 text, or Form XObjects. Measurements describe extracted path geometry only.
 They are not certified dimensions, engineering approval, or BOQ quantities;
 verify the scale calibration and the source drawing before relying on them.
+
+
+## BOQ items and quantity takeoffs
+
+The migration `0002_boq_quantity_ledger.sql` adds project-scoped BOQ items, revision takeoff headers, and per-path takeoff lines. The API endpoints are:
+
+- `POST /api/v1/projects/{project_id}/boq-items`: create a BOQ item with `code`, `description`, and `unit`.
+- `GET /api/v1/projects/{project_id}/boq-items`: list the project's BOQ items.
+- `POST /api/v1/projects/{project_id}/revisions/{revision_id}/takeoffs`: create a saved takeoff for a stored revision.
+- `POST /api/v1/quantity-delta`: compare two saved takeoffs from successive revisions of the same drawing.
+
+Create a BOQ item:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/projects/PROJECT_ID/boq-items \
+  -H 'content-type: application/json' \
+  -d '{"code":"CONC-01","description":"Concrete in strip footing","unit":"m3"}'
+```
+
+Note: the first implementation deliberately supports only length and area units. Volumetric units such as `m3` are not accepted because the current geometry engine does not measure volume. Use `m2` or a supported length unit as appropriate.
+
+Create a takeoff by assigning supported measured paths:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/projects/PROJECT_ID/revisions/REVISION_ID/takeoffs \
+  -H 'content-type: application/json' \
+  -d '{
+    "units_per_pdf_point": 0.5,
+    "unit": "m",
+    "scale_uncertainty_percent": 2,
+    "assignments": [
+      {"page_number":1,"path_index":3,"boq_item_id":"BOQ_ITEM_UUID","measurement_kind":"length"}
+    ]
+  }'
+```
+
+Compare two saved takeoffs:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/quantity-delta \
+  -H 'content-type: application/json' \
+  -d '{"previous_takeoff_id":"TAKEOFF_UUID_1","current_takeoff_id":"TAKEOFF_UUID_2"}'
+```
+
+A BOQ item must be mapped in both takeoffs before a delta is calculated. A missing mapping is returned with a status and null delta; it is never assumed to mean zero quantity. Compatible length and area units are converted to the BOQ item's declared unit. Uncertainty for a revision delta is conservatively summed across the two takeoffs.
+
+Takeoffs are append-only through this API; no update or delete endpoint is provided. This is not yet a tamper-proof audit ledger: database administrators can alter records, and authentication, authorization, tenant isolation, and server-side approval workflows are not implemented. Only manually assigned extracted path geometry is included. Form XObjects, clipping, stroke width, symbols, text, curved-path measurements, and drawing semantics remain outside the supported measurement coverage. Do not treat the outputs as certified quantities, engineering approval, or monetary impact.

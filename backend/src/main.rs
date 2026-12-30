@@ -52,11 +52,25 @@ struct AppState {
 #[derive(Clone)]
 struct OrganizationContext {
     id: Uuid,
+    is_admin: bool,
 }
 
 #[derive(Deserialize)]
 struct CreateApiKeyRequest {
     label: String,
+}
+
+#[derive(Deserialize)]
+struct CreateOrganizationRequest {
+    name: String,
+}
+
+#[derive(Serialize)]
+struct CreatedOrganizationResponse {
+    id: Uuid,
+    name: String,
+    api_key: String,
+    warning: &'static str,
 }
 
 #[derive(Serialize)]
@@ -1440,8 +1454,8 @@ async fn authenticate(
         .into_response();
     }
     let digest = Sha256::digest(token.as_bytes()).to_vec();
-    let organization_id: Option<(Uuid,)> = match sqlx::query_as(
-        "SELECT organization_id FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
+    let organization: Option<(Uuid, bool)> = match sqlx::query_as(
+        "SELECT organization_id, is_admin FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
     )
     .bind(digest)
     .fetch_optional(&state.db)
@@ -1450,7 +1464,7 @@ async fn authenticate(
         Ok(row) => row,
         Err(error) => return db_error(error).into_response(),
     };
-    let Some((organization_id,)) = organization_id else {
+    let Some((organization_id, is_admin)) = organization else {
         return ApiError {
             status: StatusCode::UNAUTHORIZED,
             message: "a valid bearer API key is required".to_owned(),
@@ -1459,8 +1473,59 @@ async fn authenticate(
     };
     request.extensions_mut().insert(OrganizationContext {
         id: organization_id,
+        is_admin,
     });
     next.run(request).await
+}
+
+async fn create_organization(
+    State(state): State<AppState>,
+    Extension(context): Extension<OrganizationContext>,
+    Json(request): Json<CreateOrganizationRequest>,
+) -> Result<(StatusCode, Json<CreatedOrganizationResponse>), ApiError> {
+    if !context.is_admin {
+        return Err(ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: "administrator API key required".to_owned(),
+        });
+    }
+    let name = request.name.trim();
+    if name.is_empty() || name.len() > 200 {
+        return Err(ApiError::bad_request(
+            "organization name must contain 1 to 200 characters",
+        ));
+    }
+    let organization_id = Uuid::new_v4();
+    let api_key_id = Uuid::new_v4();
+    let secret = format!("pd_live_{}", Uuid::new_v4().simple());
+    let digest = Sha256::digest(secret.as_bytes()).to_vec();
+    let mut tx = state.db.begin().await.map_err(db_error)?;
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+        .bind(organization_id)
+        .bind(name)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    sqlx::query(
+        "INSERT INTO api_keys (id, organization_id, key_hash, label, is_admin)
+         VALUES ($1, $2, $3, 'Initial organization key', FALSE)",
+    )
+    .bind(api_key_id)
+    .bind(organization_id)
+    .bind(digest)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedOrganizationResponse {
+            id: organization_id,
+            name: name.to_owned(),
+            api_key: secret,
+            warning: "Copy this organization API key now. It cannot be retrieved again.",
+        }),
+    ))
 }
 
 async fn create_api_key(
@@ -1526,9 +1591,9 @@ async fn bootstrap_api_key(db: &PgPool) -> Result<(), Box<dyn std::error::Error>
     }
     let digest = Sha256::digest(token.as_bytes()).to_vec();
     sqlx::query(
-        "INSERT INTO api_keys (organization_id, key_hash, label)
-         VALUES ('00000000-0000-0000-0000-000000000001', $1, 'Bootstrap administrator')
-         ON CONFLICT (key_hash) DO NOTHING",
+        "INSERT INTO api_keys (organization_id, key_hash, label, is_admin)
+         VALUES ('00000000-0000-0000-0000-000000000001', $1, 'Bootstrap administrator', TRUE)
+         ON CONFLICT (key_hash) DO UPDATE SET is_admin = TRUE",
     )
     .bind(digest)
     .execute(db)
@@ -1560,6 +1625,7 @@ fn build_app(state: AppState) -> Router {
             post(create_boq_item_rate),
         )
         .route("/api/v1/cost-impact", post(calculate_cost_impact))
+        .route("/api/v1/organizations", post(create_organization))
         .route("/api/v1/api-keys", post(create_api_key))
         .route("/api/v1/api-keys/{key_id}", delete(revoke_api_key))
         .route(

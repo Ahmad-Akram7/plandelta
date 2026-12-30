@@ -72,8 +72,9 @@ pub fn inspect(bytes: &[u8]) -> Result<PdfDocumentInfo, String> {
         let crop_box = page_box(&document, page_id, b"CropBox")
             .or_else(|_| Ok(media_box))?;
         let rotation_degrees = inherited_page_value(&document, page_id, b"Rotate")
-            .and_then(object_number)
-            .unwrap_or(0) as i64;
+            .ok()
+            .and_then(|value| object_number(&value))
+            .unwrap_or(0.0) as i64;
 
         let content = document
             .get_and_decode_page_content(page_id)
@@ -169,7 +170,7 @@ fn convert_operand(object: &Object) -> PdfOperand {
         Object::Reference((object, generation)) => {
             PdfOperand::Reference(format!("{object} {generation} R"))
         }
-        other => PdfOperand::Other(other.type_name().to_owned()),
+        other => PdfOperand::Other(other.enum_variant().to_owned()),
     }
 }
 

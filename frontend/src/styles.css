@@ -720,3 +720,38 @@ h2 {
   .topbar-meta { max-width: 70%; }
   .api-key-input { width: min(200px, 48vw); }
 }
+
+
+.saved-session-controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 16px;
+}
+.saved-session-controls label {
+  min-width: 220px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #aab9c8;
+  font-size: 10px;
+}
+.saved-session-controls select,
+.saved-session-controls button {
+  min-height: 34px;
+  padding: 8px 10px;
+  border: 1px solid rgba(133, 165, 190, 0.24);
+  border-radius: 6px;
+  color: #dce6ef;
+  background: rgba(9, 19, 30, 0.75);
+  font-size: 10px;
+}
+.saved-session-controls button { cursor: pointer; }
+.saved-session-controls button:disabled { opacity: 0.45; cursor: not-allowed; }
+.saved-session-controls small {
+  flex-basis: 100%;
+  color: #8192a5;
+  overflow-wrap: anywhere;
+}

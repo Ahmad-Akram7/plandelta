@@ -52,6 +52,7 @@ struct AppState {
 #[derive(Clone)]
 struct OrganizationContext {
     id: Uuid,
+    api_key_id: Option<Uuid>,
     is_admin: bool,
 }
 
@@ -79,6 +80,77 @@ struct CreatedApiKeyResponse {
     label: String,
     secret: String,
     warning: &'static str,
+}
+
+#[derive(Deserialize)]
+struct CreateComparisonCandidateRequest {
+    candidate_key: String,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    status: String,
+}
+
+#[derive(Deserialize)]
+struct CreateComparisonSessionRequest {
+    title: String,
+    page_number: i32,
+    page_count: i32,
+    width: i32,
+    height: i32,
+    changed_percent: f64,
+    alignment_x: i32,
+    alignment_y: i32,
+    registration_improvement: f64,
+    registration_scale: f64,
+    registration_rotation_degrees: f64,
+    candidates: Vec<CreateComparisonCandidateRequest>,
+}
+
+#[derive(Serialize)]
+struct ComparisonSessionSummary {
+    id: Uuid,
+    title: String,
+    page_number: i32,
+    page_count: i32,
+    width: i32,
+    height: i32,
+    changed_percent: f64,
+    alignment_x: i32,
+    alignment_y: i32,
+    registration_improvement: f64,
+    registration_scale: f64,
+    registration_rotation_degrees: f64,
+    created_at: String,
+    candidate_count: i64,
+}
+
+#[derive(Serialize)]
+struct ComparisonCandidateReview {
+    id: Uuid,
+    candidate_key: String,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    status: String,
+    reviewed_at: Option<String>,
+    reviewer_api_key_id: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+struct CreateCandidateReviewRequest {
+    status: String,
+}
+
+#[derive(Serialize)]
+struct CandidateReviewCreatedResponse {
+    id: Uuid,
+    session_id: Uuid,
+    candidate_key: String,
+    status: String,
+    created_at: String,
 }
 
 #[derive(Serialize)]
@@ -1533,6 +1605,383 @@ fn validate_pdf(filename: &str, bytes: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
+async fn create_comparison_session(
+    State(state): State<AppState>,
+    Extension(context): Extension<OrganizationContext>,
+    Json(request): Json<CreateComparisonSessionRequest>,
+) -> Result<(StatusCode, Json<ComparisonSessionSummary>), ApiError> {
+    let title = request.title.trim();
+    if title.is_empty() || title.len() > 300 {
+        return Err(ApiError::bad_request(
+            "comparison title must contain 1 to 300 characters",
+        ));
+    }
+    if request.page_number <= 0
+        || request.page_count < request.page_number
+        || request.width <= 0
+        || request.height <= 0
+        || !request.changed_percent.is_finite()
+        || !(0.0..=100.0).contains(&request.changed_percent)
+        || !request.registration_improvement.is_finite()
+        || !(0.0..=100.0).contains(&request.registration_improvement)
+        || !request.registration_scale.is_finite()
+        || request.registration_scale <= 0.0
+        || request.registration_scale >= 10.0
+        || !request.registration_rotation_degrees.is_finite()
+        || !(-360.0..360.0).contains(&request.registration_rotation_degrees)
+    {
+        return Err(ApiError::bad_request(
+            "comparison metrics are outside supported bounds",
+        ));
+    }
+    if request.candidates.len() > 10_000 {
+        return Err(ApiError::bad_request(
+            "a comparison may contain at most 10000 candidates",
+        ));
+    }
+    let mut keys = HashSet::new();
+    for candidate in &request.candidates {
+        if candidate.candidate_key.trim().is_empty()
+            || candidate.candidate_key.len() > 100
+            || !keys.insert(candidate.candidate_key.clone())
+            || candidate.x < 0
+            || candidate.y < 0
+            || candidate.width <= 0
+            || candidate.height <= 0
+            || i64::from(candidate.x) + i64::from(candidate.width) > i64::from(request.width)
+            || i64::from(candidate.y) + i64::from(candidate.height) > i64::from(request.height)
+            || !matches!(
+                candidate.status.as_str(),
+                "pending" | "confirmed" | "rejected"
+            )
+        {
+            return Err(ApiError::bad_request(
+                "comparison candidate is invalid or duplicated",
+            ));
+        }
+    }
+
+    let session_id = Uuid::new_v4();
+    let mut tx = state.db.begin().await.map_err(db_error)?;
+    let created_at: String = sqlx::query_scalar(
+        "INSERT INTO comparison_sessions (
+            id, organization_id, title, page_number, page_count, width, height,
+            changed_percent, alignment_x, alignment_y, registration_improvement,
+            registration_scale, registration_rotation_degrees, created_by_api_key_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         RETURNING created_at::text",
+    )
+    .bind(session_id)
+    .bind(context.id)
+    .bind(title)
+    .bind(request.page_number)
+    .bind(request.page_count)
+    .bind(request.width)
+    .bind(request.height)
+    .bind(request.changed_percent)
+    .bind(request.alignment_x)
+    .bind(request.alignment_y)
+    .bind(request.registration_improvement)
+    .bind(request.registration_scale)
+    .bind(request.registration_rotation_degrees)
+    .bind(context.api_key_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db_error)?;
+
+    for candidate in &request.candidates {
+        let candidate_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO comparison_candidates (session_id, candidate_key, x, y, width, height)
+             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        )
+        .bind(session_id)
+        .bind(candidate.candidate_key.trim())
+        .bind(candidate.x)
+        .bind(candidate.y)
+        .bind(candidate.width)
+        .bind(candidate.height)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        if candidate.status != "pending" {
+            sqlx::query(
+                "INSERT INTO comparison_candidate_reviews
+                 (session_id, candidate_id, actor_api_key_id, status)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(session_id)
+            .bind(candidate_id)
+            .bind(context.api_key_id)
+            .bind(&candidate.status)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        }
+    }
+    tx.commit().await.map_err(db_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ComparisonSessionSummary {
+            id: session_id,
+            title: title.to_owned(),
+            page_number: request.page_number,
+            page_count: request.page_count,
+            width: request.width,
+            height: request.height,
+            changed_percent: request.changed_percent,
+            alignment_x: request.alignment_x,
+            alignment_y: request.alignment_y,
+            registration_improvement: request.registration_improvement,
+            registration_scale: request.registration_scale,
+            registration_rotation_degrees: request.registration_rotation_degrees,
+            created_at,
+            candidate_count: request.candidates.len() as i64,
+        }),
+    ))
+}
+
+async fn list_comparison_sessions(
+    State(state): State<AppState>,
+    Extension(context): Extension<OrganizationContext>,
+) -> Result<Json<Vec<ComparisonSessionSummary>>, ApiError> {
+    type SessionRow = (
+        Uuid,
+        String,
+        i32,
+        i32,
+        i32,
+        i32,
+        f64,
+        i32,
+        i32,
+        f64,
+        f64,
+        f64,
+        String,
+        i64,
+    );
+    let rows: Vec<SessionRow> = sqlx::query_as(
+        "SELECT s.id, s.title, s.page_number, s.page_count, s.width, s.height,
+                s.changed_percent, s.alignment_x, s.alignment_y,
+                s.registration_improvement, s.registration_scale,
+                s.registration_rotation_degrees, s.created_at::text,
+                COUNT(c.id)::BIGINT AS candidate_count
+         FROM comparison_sessions s
+         LEFT JOIN comparison_candidates c ON c.session_id = s.id
+         WHERE s.organization_id = $1
+         GROUP BY s.id
+         ORDER BY s.created_at DESC
+         LIMIT 100",
+    )
+    .bind(context.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(
+                |(
+                    id,
+                    title,
+                    page_number,
+                    page_count,
+                    width,
+                    height,
+                    changed_percent,
+                    alignment_x,
+                    alignment_y,
+                    registration_improvement,
+                    registration_scale,
+                    registration_rotation_degrees,
+                    created_at,
+                    candidate_count,
+                )| ComparisonSessionSummary {
+                    id,
+                    title,
+                    page_number,
+                    page_count,
+                    width,
+                    height,
+                    changed_percent,
+                    alignment_x,
+                    alignment_y,
+                    registration_improvement,
+                    registration_scale,
+                    registration_rotation_degrees,
+                    created_at,
+                    candidate_count,
+                },
+            )
+            .collect(),
+    ))
+}
+
+async fn get_comparison_session(
+    State(state): State<AppState>,
+    Extension(context): Extension<OrganizationContext>,
+    AxumPath(session_id): AxumPath<Uuid>,
+) -> Result<Json<(ComparisonSessionSummary, Vec<ComparisonCandidateReview>)>, ApiError> {
+    type SessionRow = (
+        Uuid,
+        String,
+        i32,
+        i32,
+        i32,
+        i32,
+        f64,
+        i32,
+        i32,
+        f64,
+        f64,
+        f64,
+        String,
+        i64,
+    );
+    let header: Option<SessionRow> = sqlx::query_as(
+        "SELECT s.id, s.title, s.page_number, s.page_count, s.width, s.height,
+                s.changed_percent, s.alignment_x, s.alignment_y,
+                s.registration_improvement, s.registration_scale,
+                s.registration_rotation_degrees, s.created_at::text,
+                COUNT(c.id)::BIGINT AS candidate_count
+         FROM comparison_sessions s
+         LEFT JOIN comparison_candidates c ON c.session_id = s.id
+         WHERE s.id = $1 AND s.organization_id = $2
+         GROUP BY s.id",
+    )
+    .bind(session_id)
+    .bind(context.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let (
+        id,
+        title,
+        page_number,
+        page_count,
+        width,
+        height,
+        changed_percent,
+        alignment_x,
+        alignment_y,
+        registration_improvement,
+        registration_scale,
+        registration_rotation_degrees,
+        created_at,
+        candidate_count,
+    ) = header.ok_or_else(|| ApiError::not_found("comparison session not found"))?;
+    let header = ComparisonSessionSummary {
+        id,
+        title,
+        page_number,
+        page_count,
+        width,
+        height,
+        changed_percent,
+        alignment_x,
+        alignment_y,
+        registration_improvement,
+        registration_scale,
+        registration_rotation_degrees,
+        created_at,
+        candidate_count,
+    };
+    type CandidateRow = (
+        Uuid,
+        String,
+        i32,
+        i32,
+        i32,
+        i32,
+        String,
+        Option<String>,
+        Option<Uuid>,
+    );
+    let rows: Vec<CandidateRow> = sqlx::query_as(
+        "SELECT c.id, c.candidate_key, c.x, c.y, c.width, c.height,
+                COALESCE(latest.status, 'pending') AS status,
+                latest.created_at::text AS reviewed_at,
+                latest.actor_api_key_id AS reviewer_api_key_id
+         FROM comparison_candidates c
+         LEFT JOIN LATERAL (
+             SELECT r.status, r.created_at, r.actor_api_key_id
+             FROM comparison_candidate_reviews r
+             WHERE r.candidate_id = c.id
+             ORDER BY r.created_at DESC, r.id DESC
+             LIMIT 1
+         ) latest ON TRUE
+         WHERE c.session_id = $1
+         ORDER BY c.y, c.x, c.candidate_key",
+    )
+    .bind(session_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
+    let candidates = rows
+        .into_iter()
+        .map(
+            |(id, candidate_key, x, y, width, height, status, reviewed_at, reviewer_api_key_id)| {
+                ComparisonCandidateReview {
+                    id,
+                    candidate_key,
+                    x,
+                    y,
+                    width,
+                    height,
+                    status,
+                    reviewed_at,
+                    reviewer_api_key_id,
+                }
+            },
+        )
+        .collect();
+    Ok(Json((header, candidates)))
+}
+
+async fn review_comparison_candidate(
+    State(state): State<AppState>,
+    Extension(context): Extension<OrganizationContext>,
+    AxumPath((session_id, candidate_key)): AxumPath<(Uuid, String)>,
+    Json(request): Json<CreateCandidateReviewRequest>,
+) -> Result<(StatusCode, Json<CandidateReviewCreatedResponse>), ApiError> {
+    if !matches!(
+        request.status.as_str(),
+        "pending" | "confirmed" | "rejected"
+    ) {
+        return Err(ApiError::bad_request(
+            "review status must be pending, confirmed, or rejected",
+        ));
+    }
+    let inserted: Option<(Uuid, String)> = sqlx::query_as(
+        "INSERT INTO comparison_candidate_reviews
+            (session_id, candidate_id, actor_api_key_id, status)
+         SELECT s.id, c.id, $3, $4
+         FROM comparison_sessions s
+         JOIN comparison_candidates c ON c.session_id = s.id
+         WHERE s.id = $1 AND s.organization_id = $2 AND c.candidate_key = $5
+         RETURNING id, created_at::text",
+    )
+    .bind(session_id)
+    .bind(context.id)
+    .bind(context.api_key_id)
+    .bind(&request.status)
+    .bind(candidate_key.trim())
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let (id, created_at) =
+        inserted.ok_or_else(|| ApiError::not_found("comparison candidate not found"))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CandidateReviewCreatedResponse {
+            id,
+            session_id,
+            candidate_key,
+            status: request.status,
+            created_at,
+        }),
+    ))
+}
+
 async fn authenticate(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     if request.uri().path() == "/health" {
         return next.run(request).await;
@@ -1563,8 +2012,8 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
         .into_response();
     }
     let digest = Sha256::digest(token.as_bytes()).to_vec();
-    let organization: Option<(Uuid, bool)> = match sqlx::query_as(
-        "SELECT organization_id, is_admin FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
+    let organization: Option<(Uuid, Uuid, bool)> = match sqlx::query_as(
+        "SELECT id, organization_id, is_admin FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
     )
     .bind(digest)
     .fetch_optional(&state.db)
@@ -1573,7 +2022,7 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
         Ok(row) => row,
         Err(error) => return db_error(error).into_response(),
     };
-    let Some((organization_id, is_admin)) = organization else {
+    let Some((api_key_id, organization_id, is_admin)) = organization else {
         return ApiError {
             status: StatusCode::UNAUTHORIZED,
             message: "a valid bearer API key is required".to_owned(),
@@ -1582,6 +2031,7 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
     };
     request.extensions_mut().insert(OrganizationContext {
         id: organization_id,
+        api_key_id: Some(api_key_id),
         is_admin,
     });
     next.run(request).await
@@ -1721,9 +2171,11 @@ async fn inject_test_organization(mut request: Request, next: Next) -> Response 
             Uuid::parse_str("00000000-0000-0000-0000-000000000001")
                 .expect("static test organization UUID is valid")
         });
-    request
-        .extensions_mut()
-        .insert(OrganizationContext { id, is_admin: true });
+    request.extensions_mut().insert(OrganizationContext {
+        id,
+        api_key_id: None,
+        is_admin: true,
+    });
     next.run(request).await
 }
 
@@ -1754,6 +2206,18 @@ fn build_app(state: AppState) -> Router {
         .route("/api/v1/organizations", post(create_organization))
         .route("/api/v1/api-keys", post(create_api_key))
         .route("/api/v1/api-keys/{key_id}", delete(revoke_api_key))
+        .route(
+            "/api/v1/comparison-sessions",
+            post(create_comparison_session).get(list_comparison_sessions),
+        )
+        .route(
+            "/api/v1/comparison-sessions/{session_id}",
+            get(get_comparison_session),
+        )
+        .route(
+            "/api/v1/comparison-sessions/{session_id}/candidates/{candidate_key}/reviews",
+            post(review_comparison_candidate),
+        )
         .route(
             "/api/v1/projects/{project_id}/drawings",
             post(create_drawing).get(list_drawings),
@@ -2174,6 +2638,109 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn comparison_reviews_are_persistent_append_only_and_tenant_scoped() {
+        use tower::ServiceExt;
+
+        let state = test_state().await;
+        let db = state.db.clone();
+        let app = build_app(state);
+        let response = app
+            .clone()
+            .oneshot(json_request(
+                "/api/v1/comparison-sessions",
+                serde_json::json!({
+                    "title": "Revision audit fixture",
+                    "page_number": 1,
+                    "page_count": 1,
+                    "width": 1000,
+                    "height": 700,
+                    "changed_percent": 1.5,
+                    "alignment_x": 2,
+                    "alignment_y": -1,
+                    "registration_improvement": 8.2,
+                    "registration_scale": 1.0,
+                    "registration_rotation_degrees": 0.0,
+                    "candidates": [{
+                        "candidate_key": "p1-r1",
+                        "x": 20,
+                        "y": 30,
+                        "width": 50,
+                        "height": 60,
+                        "status": "pending"
+                    }]
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let session_id = created["id"].as_str().unwrap();
+        let review_uri =
+            format!("/api/v1/comparison-sessions/{session_id}/candidates/p1-r1/reviews");
+
+        for status in ["confirmed", "rejected"] {
+            let response = app
+                .clone()
+                .oneshot(json_request(
+                    &review_uri,
+                    serde_json::json!({ "status": status }),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::CREATED);
+        }
+
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/comparison-sessions/{session_id}"))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        let detail: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(detail[1][0]["status"], "rejected");
+
+        let other_organization = Uuid::new_v4();
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/comparison-sessions/{session_id}"))
+                    .header("x-test-organization-id", other_organization.to_string())
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let update = sqlx::query(
+            "UPDATE comparison_candidate_reviews SET status = 'confirmed' WHERE session_id = $1",
+        )
+        .bind(Uuid::parse_str(session_id).unwrap())
+        .execute(&db)
+        .await;
+        assert!(update.is_err());
+        let delete = sqlx::query("DELETE FROM comparison_candidate_reviews WHERE session_id = $1")
+            .bind(Uuid::parse_str(session_id).unwrap())
+            .execute(&db)
+            .await;
+        assert!(delete.is_err());
     }
 
     #[tokio::test]

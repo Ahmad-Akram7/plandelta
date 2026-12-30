@@ -218,7 +218,7 @@ export default function App() {
         </div>
       </section>
 
-      <RevisionCompare />
+      <RevisionCompare apiKey={apiKey} />
       <BoqWorkspace apiKey={apiKey} />
 
       <footer className="footer">

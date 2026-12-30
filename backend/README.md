@@ -211,3 +211,26 @@ curl -X POST http://127.0.0.1:3000/api/v1/quantity-delta \
 A BOQ item must be mapped in both takeoffs before a delta is calculated. A missing mapping is returned with a status and null delta; it is never assumed to mean zero quantity. Compatible length and area units are converted to the BOQ item's declared unit. Uncertainty for a revision delta is conservatively summed across the two takeoffs.
 
 Takeoffs are append-only through this API; no update or delete endpoint is provided. This is not yet a tamper-proof audit ledger: database administrators can alter records, and authentication, authorization, tenant isolation, and server-side approval workflows are not implemented. Only manually assigned extracted path geometry is included. Form XObjects, clipping, stroke width, symbols, text, curved-path measurements, and drawing semantics remain outside the supported measurement coverage. Do not treat the outputs as certified quantities, engineering approval, or monetary impact.
+
+
+## BOQ rates and indicative revision cost impact
+
+Create an effective-dated explicit rate:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/projects/PROJECT_ID/boq-items/BOQ_ITEM_ID/rates \
+  -H 'content-type: application/json' \
+  -d '{"currency":"USD","rate_minor_units":1250,"effective_from":"2026-12-30","source":"Approved schedule of rates, reference SOR-001"}'
+```
+
+`rate_minor_units` is an integer in the currency's minor unit per one unit of the BOQ item (for example, 1250 means 12.50 in a two-decimal currency). Rates are unique by BOQ item, currency, and effective date. The rate source is required. The API does not infer rates or convert currencies.
+
+Calculate an indicative revision cost delta:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/cost-impact \
+  -H 'content-type: application/json' \
+  -d '{"previous_takeoff_id":"TAKEOFF_UUID_1","current_takeoff_id":"TAKEOFF_UUID_2","currency":"USD","as_of_date":"2026-12-30"}'
+```
+
+For each BOQ item, the service selects the latest rate in the requested currency effective on or before the as-of date. Missing takeoff mappings and missing rates return null monetary values with explicit statuses. Cost delta equals quantity delta multiplied by the selected rate; cost uncertainty equals quantity uncertainty multiplied by the same rate. Results are in minor currency units. Rate uncertainty, taxes, escalation, waste, currency conversion, and contractual terms are excluded. These are indicative estimates, not certified valuations, financial loss, invoices, or payment entitlements.

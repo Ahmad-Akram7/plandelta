@@ -179,10 +179,10 @@ Create a BOQ item:
 ```sh
 curl -X POST http://127.0.0.1:3000/api/v1/projects/PROJECT_ID/boq-items \
   -H 'content-type: application/json' \
-  -d '{"code":"CONC-01","description":"Concrete in strip footing","unit":"m3"}'
+  -d '{"code":"CONC-01","description":"Concrete in strip footing","unit":"m2"}'
 ```
 
-Note: the first implementation deliberately supports only length and area units. Volumetric units such as `m3` are not accepted because the current geometry engine does not measure volume. Use `m2` or a supported length unit as appropriate.
+The example uses an area unit because the current geometry engine measures only path lengths and eligible planar areas; it does not measure volume.
 
 Create a takeoff by assigning supported measured paths:
 

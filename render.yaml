@@ -16,7 +16,9 @@ services:
         generateValue: true
       - key: PLANDELTA_ALLOWED_ORIGINS
         value: https://plandelta.vercel.app
+      - key: PORT
+        value: 3000
       - key: PLANDELTA_BIND
-        value: 0.0.0.0:10000
+        value: 0.0.0.0:3000
       - key: PLANDELTA_UPLOAD_DIR
         value: /tmp/plandelta/uploads

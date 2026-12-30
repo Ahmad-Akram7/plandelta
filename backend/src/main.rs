@@ -1374,7 +1374,10 @@ async fn calculate_cost_impact(
     .map_err(db_error)?;
     let current: Option<(Uuid, i32)> = sqlx::query_as(
         "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
-         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE t.id = $1 AND p.organization_id = $2",
     )
     .bind(request.current_takeoff_id)
     .bind(organization.id)

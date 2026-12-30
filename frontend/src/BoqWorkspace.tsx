@@ -252,7 +252,7 @@ export default function BoqWorkspace({ apiKey }: { apiKey: string }) {
             New project name
             <input value={projectName} onChange={(event) => setProjectName(event.target.value)} maxLength={200} required />
           </label>
-          <button className="secondary-button" disabled={busy}>Create project</button>
+          <button className="secondary-button" disabled={busy || !apiKey.trim()}>Create project</button>
         </form>
 
         <form className="boq-panel" onSubmit={submitItem}>

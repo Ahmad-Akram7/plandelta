@@ -13,9 +13,9 @@ CREATE INDEX boq_items_project_id_idx ON boq_items(project_id);
 CREATE TABLE quantity_takeoffs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     revision_id UUID NOT NULL REFERENCES revisions(id) ON DELETE CASCADE,
-    units_per_pdf_point DOUBLE PRECISION NOT NULL CHECK (units_per_pdf_point > 0 AND isfinite(units_per_pdf_point)),
+    units_per_pdf_point DOUBLE PRECISION NOT NULL CHECK (units_per_pdf_point > 0 AND units_per_pdf_point < 'Infinity'::DOUBLE PRECISION),
     calibration_unit TEXT NOT NULL CHECK (calibration_unit IN ('mm', 'cm', 'm', 'in', 'ft')),
-    scale_uncertainty_percent DOUBLE PRECISION NOT NULL CHECK (scale_uncertainty_percent BETWEEN 0 AND 100 AND isfinite(scale_uncertainty_percent)),
+    scale_uncertainty_percent DOUBLE PRECISION NOT NULL CHECK (scale_uncertainty_percent BETWEEN 0 AND 100 AND scale_uncertainty_percent <= 100),
     geometry_coverage TEXT NOT NULL DEFAULT 'partial' CHECK (geometry_coverage = 'partial'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -29,8 +29,8 @@ CREATE TABLE quantity_takeoff_lines (
     page_number INT NOT NULL CHECK (page_number > 0),
     path_index INT NOT NULL CHECK (path_index >= 0),
     measurement_kind TEXT NOT NULL CHECK (measurement_kind IN ('length', 'area')),
-    quantity DOUBLE PRECISION NOT NULL CHECK (quantity >= 0 AND isfinite(quantity)),
-    uncertainty DOUBLE PRECISION NOT NULL CHECK (uncertainty >= 0 AND isfinite(uncertainty)),
+    quantity DOUBLE PRECISION NOT NULL CHECK (quantity >= 0 AND quantity < 'Infinity'::DOUBLE PRECISION),
+    uncertainty DOUBLE PRECISION NOT NULL CHECK (uncertainty >= 0 AND uncertainty < 'Infinity'::DOUBLE PRECISION),
     unit TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (takeoff_id, page_number, path_index)

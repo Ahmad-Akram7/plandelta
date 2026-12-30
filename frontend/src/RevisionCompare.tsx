@@ -1,6 +1,7 @@
 import { useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { estimateTranslation } from "./registration";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -20,6 +21,9 @@ type Comparison = {
   oldPreview: string;
   preview: string;
   changedPercent: number;
+  alignmentX: number;
+  alignmentY: number;
+  registrationImprovement: number;
   regions: CandidateRegion[];
 };
 
@@ -127,6 +131,26 @@ async function renderPage(
   return canvas;
 }
 
+
+function grayscaleSample(canvas: HTMLCanvasElement): { pixels: Uint8Array; width: number; height: number } {
+  const scale = Math.min(1, 320 / Math.max(canvas.width, canvas.height));
+  const width = Math.max(1, Math.round(canvas.width * scale));
+  const height = Math.max(1, Math.round(canvas.height * scale));
+  const sample = document.createElement("canvas");
+  sample.width = width;
+  sample.height = height;
+  const context = sample.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("Could not prepare page registration samples.");
+  context.drawImage(canvas, 0, 0, width, height);
+  const data = context.getImageData(0, 0, width, height).data;
+  const pixels = new Uint8Array(width * height);
+  for (let i = 0; i < pixels.length; i += 1) {
+    const offset = i * 4;
+    pixels[i] = Math.round(data[offset] * 0.299 + data[offset + 1] * 0.587 + data[offset + 2] * 0.114);
+  }
+  return { pixels, width, height };
+}
+
 async function comparePage(
   oldFile: File,
   newFile: File,
@@ -174,8 +198,27 @@ async function comparePage(
     const newContext = newCanvas.getContext("2d", { willReadFrequently: true });
     if (!oldContext || !newContext) throw new Error("Could not read rendered page pixels.");
 
+    const oldSample = grayscaleSample(oldCanvas);
+    const newSample = grayscaleSample(newCanvas);
+    const registration = estimateTranslation(
+      oldSample.pixels,
+      newSample.pixels,
+      oldSample.width,
+      oldSample.height,
+    );
+    const alignmentX = Math.round(-registration.dx * width / oldSample.width);
+    const alignmentY = Math.round(-registration.dy * height / oldSample.height);
+    const alignedCanvas = document.createElement("canvas");
+    alignedCanvas.width = width;
+    alignedCanvas.height = height;
+    const alignedContext = alignedCanvas.getContext("2d", { willReadFrequently: true });
+    if (!alignedContext) throw new Error("Could not create the registered page image.");
+    alignedContext.fillStyle = "#fff";
+    alignedContext.fillRect(0, 0, width, height);
+    alignedContext.drawImage(newCanvas, alignmentX, alignmentY);
+
     const oldPixels = oldContext.getImageData(0, 0, width, height).data;
-    const newPixels = newContext.getImageData(0, 0, width, height).data;
+    const newPixels = alignedContext.getImageData(0, 0, width, height).data;
     const columns = Math.ceil(width / TILE_SIZE);
     const rows = Math.ceil(height / TILE_SIZE);
     const tileCounts = new Uint32Array(columns * rows);
@@ -207,8 +250,11 @@ async function comparePage(
       width,
       height,
       oldPreview: oldCanvas.toDataURL("image/png"),
-      preview: newCanvas.toDataURL("image/png"),
+      preview: alignedCanvas.toDataURL("image/png"),
       changedPercent: (changedPixels / (width * height)) * 100,
+      alignmentX,
+      alignmentY,
+      registrationImprovement: registration.improvement,
       regions,
     };
   } finally {
@@ -319,6 +365,11 @@ export default function RevisionCompare() {
             <span>{comparison.regions.length} candidate regions</span>
             <span>{comparison.changedPercent.toFixed(2)}% pixels changed</span>
             <span>
+              {comparison.registrationImprovement > 0
+                ? `Alignment applied: x ${comparison.alignmentX}px, y ${comparison.alignmentY}px · ${(comparison.registrationImprovement * 100).toFixed(1)}% fit improvement`
+                : "No confident translation detected"}
+            </span>
+            <span>
               {comparison.regions.filter((region) => reviewStatuses[region.id] === "confirmed").length} confirmed ·{" "}
               {comparison.regions.filter((region) => reviewStatuses[region.id] === "rejected").length} rejected ·{" "}
               {comparison.regions.filter((region) => !reviewStatuses[region.id] || reviewStatuses[region.id] === "pending").length} pending
@@ -378,8 +429,7 @@ export default function RevisionCompare() {
             <p className="comparison-empty">No candidate regions exceeded the pixel-change threshold.</p>
           )}
           <p className="comparison-caveat">
-            Candidate detection only. Pages are compared by page number and normalized to a common raster size;
-            geometric registration, engineering review, and saved comparison records are not implemented.
+            Candidate detection only. Translation registration searches within 2% of page dimensions; rotation and scale correction are not included. Coordinates refer to the registered raster. Engineering review and saved comparison records are not implemented.
           </p>
         </div>
       )}

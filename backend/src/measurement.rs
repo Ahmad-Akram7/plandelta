@@ -333,6 +333,21 @@ mod tests {
     }
 
     #[test]
+    fn rejects_non_finite_geometry_and_numeric_overflow() {
+        let invalid = document(vec![line_path(vec![
+            PathSegment::MoveTo { x: f64::NAN, y: 0.0 },
+            PathSegment::LineTo { x: 1.0, y: 0.0 },
+        ])]);
+        assert!(measure(&invalid, 1.0, "m", 0.0).is_err());
+
+        let large = document(vec![line_path(vec![
+            PathSegment::MoveTo { x: 0.0, y: 0.0 },
+            PathSegment::LineTo { x: 1.0e308, y: 0.0 },
+        ])]);
+        assert!(measure(&large, 2.0, "m", 0.0).is_err());
+    }
+
+    #[test]
     fn rejects_invalid_calibration() {
         let doc = document(vec![]);
         assert!(measure(&doc, 0.0, "m", 0.0).is_err());

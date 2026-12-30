@@ -1181,7 +1181,10 @@ async fn compare_quantity_takeoffs(
     .map_err(db_error)?;
     let current: Option<(Uuid, i32)> = sqlx::query_as(
         "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
-         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE t.id = $1 AND p.organization_id = $2",
     )
     .bind(request.current_takeoff_id)
     .bind(organization.id)
@@ -1242,6 +1245,7 @@ async fn compare_quantity_takeoffs(
 
 async fn create_boq_item_rate(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath((project_id, boq_item_id)): AxumPath<(Uuid, Uuid)>,
     Json(request): Json<costs::CreateRateRequest>,
 ) -> Result<(StatusCode, Json<costs::RateResponse>), ApiError> {
@@ -1266,9 +1270,14 @@ async fn create_boq_item_rate(
         ));
     }
     let item: Option<(String, String)> =
-        sqlx::query_as("SELECT code, unit FROM boq_items WHERE id = $1 AND project_id = $2")
+        sqlx::query_as(
+            "SELECT i.code, i.unit FROM boq_items i
+             JOIN projects p ON p.id = i.project_id
+             WHERE i.id = $1 AND i.project_id = $2 AND p.organization_id = $3",
+        )
             .bind(boq_item_id)
             .bind(project_id)
+            .bind(organization.id)
             .fetch_optional(&state.db)
             .await
             .map_err(db_error)?;
@@ -1320,6 +1329,7 @@ async fn create_boq_item_rate(
 
 async fn calculate_cost_impact(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     Json(request): Json<costs::CostImpactRequest>,
 ) -> Result<Json<costs::CostImpactResponse>, ApiError> {
     if request.previous_takeoff_id == request.current_takeoff_id {
@@ -1382,9 +1392,9 @@ async fn calculate_cost_impact(
     }
 
     let (previous_values, mut metadata) =
-        load_takeoff_aggregates(&state.db, request.previous_takeoff_id).await?;
+        load_takeoff_aggregates(&state.db, request.previous_takeoff_id, organization.id).await?;
     let (current_values, current_metadata) =
-        load_takeoff_aggregates(&state.db, request.current_takeoff_id).await?;
+        load_takeoff_aggregates(&state.db, request.current_takeoff_id, organization.id).await?;
     metadata.extend(current_metadata);
     let deltas =
         boq::delta_rows(previous_values, current_values).map_err(|_| ApiError::internal())?;
@@ -1410,13 +1420,18 @@ async fn calculate_cost_impact(
             continue;
         }
         let rate: Option<(i64, String, String)> = sqlx::query_as(
-            "SELECT rate_minor_units, effective_from::text, source FROM boq_item_rates
-             WHERE boq_item_id = $1 AND currency = $2 AND effective_from <= $3::date
-             ORDER BY effective_from DESC LIMIT 1",
+            "SELECT r.rate_minor_units, r.effective_from::text, r.source
+             FROM boq_item_rates r
+             JOIN boq_items i ON i.id = r.boq_item_id
+             JOIN projects p ON p.id = i.project_id
+             WHERE r.boq_item_id = $1 AND r.currency = $2
+               AND r.effective_from <= $3::date AND p.organization_id = $4
+             ORDER BY r.effective_from DESC LIMIT 1",
         )
         .bind(id)
         .bind(&request.currency)
         .bind(&request.as_of_date)
+        .bind(organization.id)
         .fetch_optional(&state.db)
         .await
         .map_err(|error| {

@@ -392,15 +392,31 @@ async fn get_or_create_default_project(
     db: &PgPool,
     organization_id: Uuid,
 ) -> Result<Uuid, sqlx::Error> {
-    let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO projects (organization_id, name) VALUES ($1, $2)
-         ON CONFLICT (organization_id, name) DO UPDATE SET name = EXCLUDED.name
-         RETURNING id",
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(organization_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    let existing: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM projects WHERE organization_id = $1 AND name = $2 ORDER BY id LIMIT 1",
     )
     .bind(organization_id)
     .bind(DEFAULT_PROJECT_NAME)
-    .fetch_one(db)
+    .fetch_optional(&mut *tx)
     .await?;
+    let id = if let Some((id,)) = existing {
+        id
+    } else {
+        let (id,): (Uuid,) = sqlx::query_as(
+            "INSERT INTO projects (organization_id, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(organization_id)
+        .bind(DEFAULT_PROJECT_NAME)
+        .fetch_one(&mut *tx)
+        .await?;
+        id
+    };
+    tx.commit().await?;
     Ok(id)
 }
 

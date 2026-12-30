@@ -45,3 +45,7 @@ jobs:
         run: cargo build --release -p plandelta-region-benchmark
       - name: Verify Python and Rust benchmark checksums
         run: python experiments/rust-region-benchmark/benchmark.py --rust-bin target/release/plandelta-region-benchmark
+      - name: Validate production Compose configuration
+        run: docker compose --env-file .env.production.example -f compose.production.yaml config --quiet
+      - name: Build production API container
+        run: docker build --tag plandelta-api:ci .

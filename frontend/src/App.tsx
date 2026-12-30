@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
-import PdfPreview from "./PdfPreview";
+import { lazy, Suspense, useRef, useState } from "react";
+
+const PdfPreview = lazy(() => import("./PdfPreview"));
 
 type UploadResult = {
   id: string;
@@ -152,7 +153,11 @@ export default function App() {
             {file ? formatBytes(file.size) : "or click to browse your files"}
           </span>
         </button>
-        {file && <PdfPreview file={file} />}
+        {file && (
+          <Suspense fallback={<div className="pdf-preview-loading">Loading PDF viewer…</div>}>
+            <PdfPreview file={file} />
+          </Suspense>
+        )}
 
         <input
           ref={inputRef}

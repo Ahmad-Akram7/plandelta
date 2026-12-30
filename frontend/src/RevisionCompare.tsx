@@ -9,7 +9,7 @@ import {
 } from "./comparison-store";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { estimateTranslation } from "./registration";
+import { estimateRegistration } from "./registration";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -32,6 +32,8 @@ type Comparison = {
   alignmentX: number;
   alignmentY: number;
   registrationImprovement: number;
+  registrationScale: number;
+  registrationRotationDegrees: number;
   regions: CandidateRegion[];
 };
 
@@ -141,7 +143,7 @@ async function renderPage(
 
 
 function grayscaleSample(canvas: HTMLCanvasElement): { pixels: Uint8Array; width: number; height: number } {
-  const scale = Math.min(1, 320 / Math.max(canvas.width, canvas.height));
+  const scale = Math.min(1, 160 / Math.max(canvas.width, canvas.height));
   const width = Math.max(1, Math.round(canvas.width * scale));
   const height = Math.max(1, Math.round(canvas.height * scale));
   const sample = document.createElement("canvas");
@@ -208,7 +210,7 @@ async function comparePage(
 
     const oldSample = grayscaleSample(oldCanvas);
     const newSample = grayscaleSample(newCanvas);
-    const registration = estimateTranslation(
+    const registration = estimateRegistration(
       oldSample.pixels,
       newSample.pixels,
       oldSample.width,
@@ -223,7 +225,24 @@ async function comparePage(
     if (!alignedContext) throw new Error("Could not create the registered page image.");
     alignedContext.fillStyle = "#fff";
     alignedContext.fillRect(0, 0, width, height);
-    alignedContext.drawImage(newCanvas, alignmentX, alignmentY);
+    const renderScale = width / oldSample.width;
+    const angle = registration.rotationDegrees * Math.PI / 180;
+    const cosine = Math.cos(angle) / registration.scale;
+    const sine = Math.sin(angle) / registration.scale;
+    const centerX = (width - 1) / 2;
+    const centerY = (height - 1) / 2;
+    const sourceOffsetX = centerX + registration.dx * renderScale;
+    const sourceOffsetY = centerY + registration.dy * renderScale;
+    alignedContext.setTransform(
+      cosine,
+      -sine,
+      sine,
+      cosine,
+      centerX - cosine * sourceOffsetX - sine * sourceOffsetY,
+      centerY + sine * sourceOffsetX - cosine * sourceOffsetY,
+    );
+    alignedContext.drawImage(newCanvas, 0, 0);
+    alignedContext.setTransform(1, 0, 0, 1, 0, 0);
 
     const oldPixels = oldContext.getImageData(0, 0, width, height).data;
     const newPixels = alignedContext.getImageData(0, 0, width, height).data;
@@ -263,6 +282,8 @@ async function comparePage(
       alignmentX,
       alignmentY,
       registrationImprovement: registration.improvement,
+      registrationScale: registration.scale,
+      registrationRotationDegrees: registration.rotationDegrees,
       regions,
     };
   } finally {
@@ -448,8 +469,8 @@ export default function RevisionCompare() {
             <span>{comparison.changedPercent.toFixed(2)}% pixels changed</span>
             <span>
               {comparison.registrationImprovement > 0
-                ? `Alignment applied: x ${comparison.alignmentX}px, y ${comparison.alignmentY}px · ${(comparison.registrationImprovement * 100).toFixed(1)}% fit improvement`
-                : "No confident translation detected"}
+                ? `Alignment: x ${comparison.alignmentX}px, y ${comparison.alignmentY}px · ${comparison.registrationRotationDegrees.toFixed(1)}° · ${((comparison.registrationScale - 1) * 100).toFixed(1)}% scale · ${(comparison.registrationImprovement * 100).toFixed(1)}% fit improvement`
+                : "No confident page registration detected"}
             </span>
             <span>
               {comparison.regions.filter((region) => reviewStatuses[region.id] === "confirmed").length} confirmed ·{" "}
@@ -511,7 +532,7 @@ export default function RevisionCompare() {
             <p className="comparison-empty">No candidate regions exceeded the pixel-change threshold.</p>
           )}
           <p className="comparison-caveat">
-            Candidate detection only. Translation registration searches within 2% of page dimensions; rotation and scale correction are not included. Coordinates refer to the registered raster. Engineering review and saved comparison records are not implemented.
+            Candidate detection only. Registration searches translation within 2% of page dimensions, rotation within ±2°, and uniform scale within ±2%. Estimates at search boundaries or with less than 1% fit improvement are rejected. Coordinates refer to the registered raster. This is a bounded raster heuristic, not geometric proof of drawing equivalence; inspect all results before relying on them.
           </p>
         </div>
       )}

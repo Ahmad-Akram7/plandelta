@@ -1,6 +1,5 @@
-use lopdf::{content::Operation, dictionary, Document, Object, Stream};
+use lopdf::Document;
 use serde::Serialize;
-
 const MAX_PAGES: usize = 500;
 const MAX_OPERATIONS: usize = 100_000;
 

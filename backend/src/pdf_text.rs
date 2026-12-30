@@ -51,11 +51,52 @@ pub fn extract(bytes: &[u8]) -> Result<PdfTextDocument, String> {
             ));
         }
 
-        let chunks = document.extract_text_chunks(&[page_number]);
-        let has_text = chunks
+        // Fast path: no text-showing operators means nothing to extract. This
+        // avoids a second content decode and font resolution inside lopdf for
+        // blank / vector-only pages.
+        let has_text_ops = content
+            .operations
             .iter()
-            .any(|chunk| chunk.as_ref().is_ok_and(|text| !text.is_empty()));
-        let has_errors = chunks.iter().any(Result::is_err);
+            .any(|op| matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\""));
+        if !has_text_ops {
+            pages.push(PdfTextPage {
+                page_number,
+                status: "no_text",
+                chunks: Vec::new(),
+            });
+            continue;
+        }
+
+        // Single pass: build chunks and classify together. lopdf emits stray
+        // whitespace-only `Ok` chunks (e.g. the newline appended by `ET` even
+        // when no glyphs were decoded); those carry no text and are dropped so
+        // they neither count as text nor surface as `decoded` chunks.
+        let raw_chunks = document.extract_text_chunks(&[page_number]);
+        let mut chunks = Vec::with_capacity(raw_chunks.len());
+        let mut has_text = false;
+        let mut has_errors = false;
+        for chunk in raw_chunks {
+            match chunk {
+                Ok(text) => {
+                    if text.trim().is_empty() {
+                        continue;
+                    }
+                    has_text = true;
+                    chunks.push(PdfTextChunk {
+                        status: "decoded",
+                        text: Some(text),
+                    });
+                }
+                Err(_) => {
+                    has_errors = true;
+                    chunks.push(PdfTextChunk {
+                        status: "undecodable",
+                        text: None,
+                    });
+                }
+            }
+        }
+
         let status = match (has_text, has_errors) {
             (true, false) => "decoded",
             (true, true) => "partial",
@@ -66,19 +107,7 @@ pub fn extract(bytes: &[u8]) -> Result<PdfTextDocument, String> {
         pages.push(PdfTextPage {
             page_number,
             status,
-            chunks: chunks
-                .into_iter()
-                .map(|chunk| match chunk {
-                    Ok(text) => PdfTextChunk {
-                        status: "decoded",
-                        text: Some(text),
-                    },
-                    Err(_) => PdfTextChunk {
-                        status: "undecodable",
-                        text: None,
-                    },
-                })
-                .collect(),
+            chunks,
         });
     }
 
@@ -263,5 +292,31 @@ mod tests {
     #[test]
     fn rejects_non_pdf_bytes() {
         assert!(extract(b"not a PDF").is_err());
+    }
+
+    // Regression: a page whose only "text" is whitespace must not be reported
+    // as decoded/partial. lopdf appends a newline at `ET` even when no glyphs
+    // were decoded; such whitespace-only chunks must be ignored.
+    #[test]
+    fn ignores_whitespace_only_text_chunks() {
+        let operations = vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("Tj", vec![Object::string_literal("   ")]),
+            Operation::new("ET", vec![]),
+        ];
+        let result = extract(&pdf_with_inherited_fonts(
+            operations,
+            dictionary! {
+                "F1" => dictionary! {
+                    "Type" => "Font",
+                    "Subtype" => "Type1",
+                    "BaseFont" => "Helvetica",
+                },
+            },
+        ))
+        .unwrap();
+        assert_eq!(result.pages[0].status, "no_text");
+        assert!(result.pages[0].chunks.is_empty());
     }
 }

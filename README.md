@@ -82,3 +82,18 @@ geometric registration or infer semantic object identity. Coverage remains
 partial: Form XObjects and unsupported clipping, stroke, color, and other
 graphics semantics are not compared. This is a candidate-change inventory,
 not engineering approval or a measurement/BOQ result.
+
+
+### Calibrated geometry measurements
+
+The backend exposes `POST /api/v1/pdf/measurements`. Submit one multipart
+PDF field named `file` plus `units_per_pdf_point`, `unit`, and
+`scale_uncertainty_percent`. The scale factor is explicit user calibration:
+the number of selected drawing units represented by one PDF point. Supported
+unit labels are `mm`, `cm`, `m`, `in`, and `ft`.
+
+The response reports extracted straight-path lengths and closed single-subpath
+polygon areas, with propagated scale uncertainty. Curves are not measured;
+open or compound paths do not receive area values. This does not interpret
+stroke width, fill rules, clipping, symbols, text, or Form XObjects. Results
+are candidate geometric quantities only, not certified measurements or BOQ.

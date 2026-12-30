@@ -1,4 +1,5 @@
-mod pdf;\nmod geometry;
+mod pdf;
+mod geometry;
 
 use std::{env, path::Path, path::PathBuf};
 
@@ -133,11 +134,7 @@ async fn inspect_pdf(multipart: Multipart) -> Result<Json<pdf::PdfDocumentInfo>,
 }
 
 
-async fn inspect_pdf(multipart: Multipart) -> Result<Json<pdf::PdfDocumentInfo>, ApiError> {
-    let (_filename, bytes) = extract_single_pdf(multipart).await?;
-    let result = pdf::inspect(&bytes).map_err(ApiError::bad_request)?;
-    Ok(Json(result))
-}
+
 
 async fn extract_geometry(multipart: Multipart) -> Result<Json<geometry::GeometryDocument>, ApiError> {
     let (_filename, bytes) = extract_single_pdf(multipart).await?;
@@ -529,8 +526,10 @@ fn validate_pdf(filename: &str, bytes: &[u8]) -> Result<(), &'static str> {
 
 fn build_app(state: AppState) -> Router {
     Router::new()
-        .route("/health", get(health))\n        .route("/api/v1/pdf/inspect", post(inspect_pdf))\n        .route("/api/v1/pdf/geometry", post(extract_geometry))
+        .route("/health", get(health))
         .route("/api/v1/pdf/inspect", post(inspect_pdf))
+        .route("/api/v1/pdf/geometry", post(extract_geometry))
+
         .route("/api/v1/projects", post(create_project).get(list_projects))
         .route(
             "/api/v1/projects/{project_id}/drawings",
@@ -579,7 +578,8 @@ mod tests {
 
     #[test]
     fn accepts_pdf_header_at_start() {
-        assert!(validate_pdf("plan.pdf", b"%PDF-1.7\nbody").is_ok());
+        assert!(validate_pdf("plan.pdf", b"%PDF-1.7
+body").is_ok());
     }
 
     #[test]
@@ -628,11 +628,17 @@ mod tests {
     ) -> axum::http::Request<axum::body::Body> {
         let boundary = "plandelta-test-boundary";
         let mut body = format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: application/pdf\r\n\r\n"
+            "--{boundary}\r
+Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r
+Content-Type: application/pdf\r
+\r
+"
         )
         .into_bytes();
         body.extend_from_slice(file_bytes);
-        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        body.extend_from_slice(format!("\r
+--{boundary}--\r
+").as_bytes());
 
         axum::http::Request::builder()
             .method("POST")
@@ -666,7 +672,8 @@ mod tests {
         let state = test_state().await;
         let upload_dir = state.upload_dir.clone();
         let app = build_app(state);
-        let content = b"%PDF-1.7\nfixture";
+        let content = b"%PDF-1.7
+fixture";
         let response = app
             .oneshot(multipart_request(
                 "/api/v1/drawings",
@@ -772,7 +779,8 @@ mod tests {
             .oneshot(multipart_request(
                 "/api/v1/drawings",
                 "site-plan.pdf",
-                b"%PDF-1.7\nrev1",
+                b"%PDF-1.7
+rev1",
             ))
             .await
             .unwrap();
@@ -790,7 +798,8 @@ mod tests {
             .oneshot(multipart_request(
                 &format!("/api/v1/drawings/{drawing_id}/revisions"),
                 "site-plan.pdf",
-                b"%PDF-1.7\nrev2",
+                b"%PDF-1.7
+rev2",
             ))
             .await
             .unwrap();

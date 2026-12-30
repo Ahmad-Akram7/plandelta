@@ -1698,9 +1698,17 @@ async fn bootstrap_api_key(db: &PgPool) -> Result<(), Box<dyn std::error::Error>
 
 #[cfg(test)]
 async fn inject_test_organization(mut request: Request, next: Next) -> Response {
+    let id = request
+        .headers()
+        .get("x-test-organization-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .unwrap_or_else(|| {
+            Uuid::parse_str("00000000-0000-0000-0000-000000000001")
+                .expect("static test organization UUID is valid")
+        });
     request.extensions_mut().insert(OrganizationContext {
-        id: Uuid::parse_str("00000000-0000-0000-0000-000000000001")
-            .expect("static test organization UUID is valid"),
+        id,
         is_admin: true,
     });
     next.run(request).await
@@ -1948,7 +1956,10 @@ mod tests {
         let upload_dir = state.upload_dir.clone();
         let db = state.db.clone();
         let (project_id,): (Uuid,) =
-            sqlx::query_as("INSERT INTO projects (name) VALUES ($1) RETURNING id")
+            sqlx::query_as(
+                "INSERT INTO projects (organization_id, name) VALUES ($1, $2) RETURNING id",
+            )
+                .bind(Uuid::parse_str("00000000-0000-0000-0000-000000000001").unwrap())
                 .bind(format!("BOQ integration {}", Uuid::new_v4()))
                 .fetch_one(&db)
                 .await
@@ -2068,6 +2079,87 @@ mod tests {
             .await
             .unwrap();
         tokio::fs::remove_dir_all(upload_dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn project_listing_isolated_by_organization() {
+        use tower::ServiceExt;
+
+        let state = test_state().await;
+        let db = state.db.clone();
+        let organization_id = Uuid::new_v4();
+        sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+            .bind(organization_id)
+            .bind(format!("Tenant {}", organization_id))
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let project_name = format!("Tenant project {}", Uuid::new_v4());
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/v1/projects")
+            .header("content-type", "application/json")
+            .header("x-test-organization-id", organization_id.to_string())
+            .body(axum::body::Body::from(
+                serde_json::json!({ "name": project_name }).to_string(),
+            ))
+            .unwrap();
+        let app = build_app(state);
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+
+        let default_response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(default_response.status(), StatusCode::OK);
+        let default_body = axum::body::to_bytes(default_response.into_body(), 16_384)
+            .await
+            .unwrap();
+        let default_projects: serde_json::Value =
+            serde_json::from_slice(&default_body).unwrap();
+        assert!(!default_projects
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|project| project["name"] == project_name));
+
+        let tenant_response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects")
+                    .header("x-test-organization-id", organization_id.to_string())
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tenant_response.status(), StatusCode::OK);
+        let tenant_body = axum::body::to_bytes(tenant_response.into_body(), 16_384)
+            .await
+            .unwrap();
+        let tenant_projects: serde_json::Value =
+            serde_json::from_slice(&tenant_body).unwrap();
+        assert!(tenant_projects
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|project| project["name"] == project_name));
+
+        sqlx::query("DELETE FROM organizations WHERE id = $1")
+            .bind(organization_id)
+            .execute(&db)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

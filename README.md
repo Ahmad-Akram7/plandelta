@@ -57,7 +57,7 @@ points; this endpoint does not calculate quantities or compare revisions.
 ### PDF text extraction API
 
 The backend exposes `POST /api/v1/pdf/text` for page-level text extraction.
-It uses lopdf's resource-aware text pipeline, including inherited page resources,
-font encoding resolution, and text inside Form XObjects. Each page reports
-decoded chunks separately from undecodable chunks. Text coordinates, bounding
+It uses lopdf's inherited page-resource and font-encoding support. Each page
+reports decoded chunks separately from undecodable chunks. The current lopdf
+0.38 implementation does not traverse Form XObjects. Text coordinates, bounding
 boxes, and quantity measurements are not provided by this endpoint.

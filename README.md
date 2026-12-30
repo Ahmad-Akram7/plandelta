@@ -44,3 +44,7 @@ Open the Vite URL printed in the terminal. The development server proxies API re
 ## Planned application direction
 
 TypeScript and React for the interface, Rust for the core backend and processing pipeline, and PostgreSQL for project and revision data. Python remains a reference and tooling option where it materially simplifies validation or interoperability.
+
+The experimental Rust endpoint `POST /api/v1/pdf/geometry` extracts basic
+vector paths and applies graphics-state transforms. It does not produce
+revision differences or verified measurements.

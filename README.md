@@ -4,7 +4,7 @@ PlanDelta is an evidence-backed construction drawing revision intelligence proje
 
 ## Current status
 
-The repository contains a React upload workspace connected to a Rust API backed by PostgreSQL, plus an isolated geometry benchmark. PDF intake, page-level text extraction, normalized vector-path extraction, calibrated path measurements, project BOQ item definitions, manually mapped revision takeoffs, and revision-to-revision quantity deltas are implemented. A local page-level visual comparison identifies candidate pixel-change regions and applies bounded translation, rotation, and uniform-scale registration. Saved visual comparisons remain browser-local. Authentication, tenant isolation, server-side visual review persistence, automatic BOQ classification, and cost impact remain unimplemented.
+The repository contains a React upload workspace connected to a Rust API backed by PostgreSQL, plus an isolated geometry benchmark. PDF intake, page-level text extraction, normalized vector-path extraction, calibrated path measurements, project BOQ item definitions, manually mapped revision takeoffs, and revision-to-revision quantity deltas are implemented. A local page-level visual comparison identifies candidate pixel-change regions and applies bounded translation, rotation, and uniform-scale registration. Saved visual comparisons remain browser-local. Authentication, tenant isolation, server-side visual review persistence, and automatic BOQ classification remain unimplemented. Explicit BOQ rate schedules and indicative revision cost deltas are available through the backend API.
 
 - [Frontend](frontend/README.md)
 - [Rust backend](backend/README.md)
@@ -106,3 +106,10 @@ The API supports project-scoped BOQ item definitions and manually assigned measu
 Compare two takeoffs from earlier and later revisions of the same drawing with `POST /api/v1/quantity-delta`. A quantity delta is returned only when an item is mapped in both takeoffs; a missing mapping is explicitly marked and is never interpreted as zero. Delta uncertainty is the conservative sum of the two takeoff uncertainties.
 
 Supported BOQ units are `mm`, `cm`, `m`, `in`, `ft`, and their squared area units (`mm2`, `cm2`, `m2`, `in2`, `ft2`). Only explicitly assigned supported path geometry is included. Geometry coverage remains partial, and the result is not a certified takeoff, engineering approval, or cost impact. No rates or monetary values are inferred.
+
+
+### Explicit BOQ rates and indicative cost impact
+
+Add a rate to a BOQ item with `POST /api/v1/projects/{project_id}/boq-items/{boq_item_id}/rates`. Supply an uppercase three-letter currency code, an integer rate in the currency's minor unit per the BOQ item's declared unit, an effective date, and a source/quotation reference. Rates are effective-dated; the API does not infer or update rates. A second rate for the same item, currency, and effective date is rejected.
+
+Calculate a revision cost impact with `POST /api/v1/cost-impact`, supplying previous/current takeoff IDs, currency, and an as-of date. The service uses the latest explicit rate effective on or before that date. Rows with missing quantity mappings or missing rates return null cost values and an explicit status; they are never treated as zero. Cost values are returned in minor currency units and remain estimates, not certified valuations, financial loss, invoices, or payment entitlements. Rate uncertainty, taxes, escalation, waste, and commercial terms are not included.

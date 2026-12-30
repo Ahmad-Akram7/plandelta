@@ -157,9 +157,7 @@ pub fn delta_rows(
     ids.sort_unstable();
     ids.dedup();
 
-    ids
-        .into_iter()
-        .map(|id| {
+    ids.into_iter().map(|id| {
             let old = previous.get(&id).copied();
             let new = current.get(&id).copied();
             let (delta, uncertainty, status) = match (old, new) {

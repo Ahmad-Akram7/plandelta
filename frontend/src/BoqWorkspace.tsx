@@ -34,11 +34,12 @@ type CostResult = {
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL?.trim() ?? "").replace(/\/$/, "");
 const UNITS = ["mm", "cm", "m", "in", "ft", "mm2", "cm2", "m2", "in2", "ft2"];
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
+async function api<T>(path: string, apiKey: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       ...(init?.body ? { "content-type": "application/json" } : {}),
+      Authorization: `Bearer ${apiKey}`,
       ...init?.headers,
     },
   });
@@ -63,7 +64,7 @@ function formatMinor(value: number | null, currency: string): string {
   return `${currency} ${value.toLocaleString()} minor units`;
 }
 
-export default function BoqWorkspace() {
+export default function BoqWorkspace({ apiKey }: { apiKey: string }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("");
   const [projectName, setProjectName] = useState("");
@@ -85,32 +86,39 @@ export default function BoqWorkspace() {
   const [notice, setNotice] = useState("");
 
   async function refreshProjects() {
-    const rows = await api<Project[]>("/api/v1/projects");
+    const rows = await api<Project[]>("/api/v1/projects", apiKey);
     setProjects(rows);
     if (!projectId && rows.length) setProjectId(rows[0].id);
   }
 
   async function refreshItems(id: string) {
-    const rows = await api<BoqItem[]>(`/api/v1/projects/${id}/boq-items`);
+    const rows = await api<BoqItem[]>(`/api/v1/projects/${id}/boq-items`, apiKey);
     setItems(rows);
     setRateItemId((current) => rows.some((item) => item.id === current) ? current : rows[0]?.id ?? "");
   }
 
   useEffect(() => {
+    if (!apiKey.trim()) {
+      setProjects([]);
+      setProjectId("");
+      setItems([]);
+      setError("");
+      return;
+    }
     void refreshProjects().catch((cause: unknown) => {
       setError(cause instanceof Error ? cause.message : "Could not load projects.");
     });
-  }, []);
+  }, [apiKey]);
 
   useEffect(() => {
-    if (!projectId) {
+    if (!apiKey.trim() || !projectId) {
       setItems([]);
       return;
     }
     void refreshItems(projectId).catch((cause: unknown) => {
       setError(cause instanceof Error ? cause.message : "Could not load BOQ items.");
     });
-  }, [projectId]);
+  }, [projectId, apiKey]);
 
   async function submitProject(event: FormEvent) {
     event.preventDefault();
@@ -118,7 +126,7 @@ export default function BoqWorkspace() {
     setError("");
     setNotice("");
     try {
-      const created = await api<Project>("/api/v1/projects", {
+      const created = await api<Project>("/api/v1/projects", apiKey, {
         method: "POST",
         body: JSON.stringify({ name: projectName }),
       });
@@ -140,7 +148,7 @@ export default function BoqWorkspace() {
     setError("");
     setNotice("");
     try {
-      const created = await api<BoqItem>(`/api/v1/projects/${projectId}/boq-items`, {
+      const created = await api<BoqItem>(`/api/v1/projects/${projectId}/boq-items`, apiKey, {
         method: "POST",
         body: JSON.stringify({ code, description, unit }),
       });
@@ -170,6 +178,7 @@ export default function BoqWorkspace() {
     try {
       await api(
         `/api/v1/projects/${projectId}/boq-items/${rateItemId}/rates`,
+        apiKey,
         {
           method: "POST",
           body: JSON.stringify({
@@ -195,7 +204,7 @@ export default function BoqWorkspace() {
     setNotice("");
     setResult(null);
     try {
-      const calculated = await api<CostResult>("/api/v1/cost-impact", {
+      const calculated = await api<CostResult>("/api/v1/cost-impact", apiKey, {
         method: "POST",
         body: JSON.stringify({
           previous_takeoff_id: previousTakeoffId.trim(),
@@ -215,6 +224,7 @@ export default function BoqWorkspace() {
 
   return (
     <section className="workspace boq-workspace" aria-labelledby="boq-heading">
+      {!apiKey.trim() && <p className="comparison-empty">Enter your organization API key in the header to access project data.</p>}
       <div className="section-heading">
         <div>
           <div className="step-label">QUANTITIES AND COST</div>

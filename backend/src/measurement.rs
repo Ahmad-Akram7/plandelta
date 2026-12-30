@@ -115,9 +115,11 @@ fn validate_calibration(
     unit: &str,
     scale_uncertainty_percent: f64,
 ) -> Result<(), String> {
+    let area_scale = units_per_pdf_point * units_per_pdf_point;
     if !units_per_pdf_point.is_finite()
         || units_per_pdf_point <= 0.0
-        || !(units_per_pdf_point * units_per_pdf_point).is_finite()
+        || !area_scale.is_finite()
+        || area_scale == 0.0
     {
         return Err("units_per_pdf_point must be a finite positive number".to_owned());
     }

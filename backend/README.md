@@ -67,6 +67,7 @@ filename; the supplied filename is never used as a path.
 - `POST /api/v1/pdf/geometry`: limited extracted path geometry in a normalized page coordinate system, plus unsupported geometry-semantics metadata.
 - `POST /api/v1/pdf/text`: decoded page-stream text chunks grouped by page, with undecodable chunks reported separately.
 - `POST /api/v1/pdf/vector-diff`: compares extracted path signatures between two PDF revisions. Multipart fields are `previous` and `current`.
+- `POST /api/v1/pdf/measurements`: reports calibrated straight-path lengths and eligible closed polygon areas. Multipart fields are `file`, `units_per_pdf_point`, `unit`, and `scale_uncertainty_percent`.
 
 All three endpoints accept one multipart PDF field named `file`. Text extraction reports `no_text` when no text can be extracted; this does not prove the page is visually blank. Scanned pages, text converted to vector outlines, and text inside Form XObjects are not extracted by the current lopdf 0.38 implementation.
 
@@ -131,3 +132,34 @@ traversed, and clipping, stroke, color, shading, and other unsupported graphics
 semantics are not compared. Treat results as candidate changes requiring
 drawing review, not as engineering approval, measurements, or BOQ quantities.
 Each PDF is limited to 25 MiB; the request accepts two PDFs.
+
+
+## Calibrated geometry measurements
+
+Example:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/pdf/measurements \
+  -F 'file=@drawing.pdf' \
+  -F 'units_per_pdf_point=0.5' \
+  -F 'unit=m' \
+  -F 'scale_uncertainty_percent=2'
+```
+
+`units_per_pdf_point` is an explicit calibration supplied by the caller:
+the number of selected real-world units represented by one PDF point.
+Supported unit labels are `mm`, `cm`, `m`, `in`, and `ft`. The API
+rejects non-positive or non-finite scale factors and uncertainty outside
+0–100 percent.
+
+Straight path lengths are scaled linearly. Scale uncertainty is propagated
+as a first-order relative uncertainty for length and twice that relative
+uncertainty for area. Areas are returned only for a single closed path made
+of straight segments. Curved paths are not measured; open and compound paths
+do not receive area values. Compound paths are excluded because hole and fill
+rule semantics are not resolved.
+
+The extractor does not interpret stroke width, fill rules, clipping, symbols,
+text, or Form XObjects. Measurements describe extracted path geometry only.
+They are not certified dimensions, engineering approval, or BOQ quantities;
+verify the scale calibration and the source drawing before relying on them.

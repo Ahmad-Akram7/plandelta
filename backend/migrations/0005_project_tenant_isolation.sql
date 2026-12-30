@@ -13,5 +13,5 @@ ALTER TABLE projects
 
 CREATE INDEX projects_organization_id_idx ON projects (organization_id);
 
-CREATE INDEX projects_org_name_idx ON projects (organization_id, name);
+CREATE UNIQUE INDEX projects_org_name_unique_idx ON projects (organization_id, name);
 

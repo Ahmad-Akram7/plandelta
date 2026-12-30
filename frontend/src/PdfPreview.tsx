@@ -64,12 +64,12 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
     let cancelled = false;
     let renderTask: pdfjsLib.RenderTask | undefined;
 
-    async function renderPage() {
+    async function renderPage(document: pdfjsLib.PDFDocumentProxy) {
       setLoading(true);
       setError("");
 
       try {
-        const page = await currentDocument.getPage(pageNumber);
+        const page = await document.getPage(pageNumber);
         if (cancelled) return;
 
         const baseViewport = page.getViewport({ scale: 1 });
@@ -99,7 +99,7 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
       }
     }
 
-    void renderPage();
+    void renderPage(currentDocument);
 
     return () => {
       cancelled = true;

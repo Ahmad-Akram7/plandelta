@@ -11,11 +11,15 @@ use std::{
     env,
     path::Path,
     path::PathBuf,
+    sync::Arc,
 };
 
 use axum::{
     extract::{DefaultBodyLimit, Extension, Multipart, Path as AxumPath, Request, State},
-    http::{header::AUTHORIZATION, StatusCode},
+    http::{
+        header::{AUTHORIZATION, ORIGIN},
+        HeaderValue, Method, StatusCode,
+    },
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
@@ -47,6 +51,7 @@ type TakeoffLineRow = (
 struct AppState {
     upload_dir: PathBuf,
     db: PgPool,
+    allowed_origins: Arc<HashSet<String>>,
 }
 
 #[derive(Clone)]
@@ -643,6 +648,107 @@ async fn extract_single_pdf(
     uploaded.ok_or_else(|| ApiError::bad_request("no PDF file was supplied"))
 }
 
+async fn store_multipart_pdf(
+    upload_dir: &Path,
+    id: Uuid,
+    mut multipart: Multipart,
+) -> Result<(String, String, i64), ApiError> {
+    let mut stored: Option<(String, String, i64)> = None;
+    loop {
+        let next_field = match multipart.next_field().await {
+            Ok(field) => field,
+            Err(error) => {
+                if let Some((_, path, _)) = &stored {
+                    let _ = tokio::fs::remove_file(upload_dir.join(path)).await;
+                }
+                let status = error.status();
+                return Err(ApiError {
+                    status,
+                    message: if status == StatusCode::PAYLOAD_TOO_LARGE {
+                        "request exceeds the upload limit".to_owned()
+                    } else {
+                        "invalid multipart request".to_owned()
+                    },
+                });
+            }
+        };
+        let Some(mut field) = next_field else {
+            break;
+        };
+        if stored.is_some() {
+            if let Some((_, path, _)) = &stored {
+                let _ = tokio::fs::remove_file(upload_dir.join(path)).await;
+            }
+            return Err(ApiError::bad_request("send exactly one PDF file"));
+        }
+        if field.name() != Some("file") {
+            return Err(ApiError::bad_request("send one PDF in the 'file' field"));
+        }
+        let filename = field
+            .file_name()
+            .ok_or_else(|| ApiError::bad_request("the file must have a filename"))?
+            .to_owned();
+        let storage_path = format!("{id}.pdf");
+        let path = upload_dir.join(&storage_path);
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await
+            .map_err(|_| ApiError::internal())?;
+        let mut size = 0usize;
+        let mut prefix = Vec::with_capacity(1024);
+        loop {
+            let chunk = match field.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(error) => {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&path).await;
+                    let status = error.status();
+                    return Err(ApiError {
+                        status,
+                        message: if status == StatusCode::PAYLOAD_TOO_LARGE {
+                            "request exceeds the upload limit".to_owned()
+                        } else {
+                            "could not read uploaded file".to_owned()
+                        },
+                    });
+                }
+            };
+            size = match size.checked_add(chunk.len()) {
+                Some(total) if total <= MAX_UPLOAD_BYTES => total,
+                _ => {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(&path).await;
+                    return Err(ApiError::payload_too_large());
+                }
+            };
+            if prefix.len() < 1024 {
+                let take = (1024 - prefix.len()).min(chunk.len());
+                prefix.extend_from_slice(&chunk[..take]);
+            }
+            if file.write_all(&chunk).await.is_err() {
+                drop(file);
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(ApiError::internal());
+            }
+        }
+        if file.flush().await.is_err() {
+            drop(file);
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(ApiError::internal());
+        }
+        drop(file);
+        if let Err(message) = validate_pdf(&filename, &prefix) {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(ApiError::bad_request(message));
+        }
+        stored = Some((filename, storage_path, size as i64));
+    }
+    stored.ok_or_else(|| ApiError::bad_request("no PDF file was supplied"))
+}
+
 async fn store_pdf(upload_dir: &Path, id: Uuid, bytes: &[u8]) -> Result<String, ApiError> {
     let storage_path = format!("{id}.pdf");
     let path = upload_dir.join(&storage_path);
@@ -720,39 +826,49 @@ async fn upload_new_drawing(
     Extension(organization): Extension<OrganizationContext>,
     multipart: Multipart,
 ) -> Result<(StatusCode, Json<RevisionResponse>), ApiError> {
-    let (filename, bytes) = extract_single_pdf(multipart).await?;
+    let revision_id = Uuid::new_v4();
+    let (filename, storage_path, size_bytes) =
+        store_multipart_pdf(&state.upload_dir, revision_id, multipart).await?;
+    let cleanup_path = state.upload_dir.join(&storage_path);
     let drawing_name = Path::new(&filename)
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or(&filename)
         .to_owned();
 
-    let project_id = get_or_create_default_project(&state.db, organization.id)
-        .await
-        .map_err(db_error)?;
-    let (drawing_id,): (Uuid,) =
+    let project_id = match get_or_create_default_project(&state.db, organization.id).await {
+        Ok(id) => id,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&cleanup_path).await;
+            return Err(db_error(error));
+        }
+    };
+    let drawing: Result<(Uuid,), sqlx::Error> =
         sqlx::query_as("INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id")
             .bind(project_id)
             .bind(&drawing_name)
             .fetch_one(&state.db)
-            .await
-            .map_err(db_error)?;
-
-    let revision_id = Uuid::new_v4();
-    let storage_path = store_pdf(&state.upload_dir, revision_id, &bytes).await?;
+            .await;
+    let (drawing_id,) = match drawing {
+        Ok(row) => row,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&cleanup_path).await;
+            return Err(db_error(error));
+        }
+    };
     let revision_number = match insert_revision(
         &state.db,
         revision_id,
         drawing_id,
         &filename,
         &storage_path,
-        bytes.len() as i64,
+        size_bytes,
     )
     .await
     {
         Ok(number) => number,
         Err(error) => {
-            let _ = tokio::fs::remove_file(state.upload_dir.join(&storage_path)).await;
+            let _ = tokio::fs::remove_file(&cleanup_path).await;
             return Err(revision_not_found(error));
         }
     };
@@ -764,7 +880,7 @@ async fn upload_new_drawing(
             drawing_id,
             revision_number,
             filename,
-            size_bytes: bytes.len() as i64,
+            size_bytes,
             status: "uploaded_unprocessed",
         }),
     ))
@@ -788,16 +904,16 @@ async fn upload_revision(
     if exists.is_none() {
         return Err(ApiError::not_found("drawing not found"));
     }
-    let (filename, bytes) = extract_single_pdf(multipart).await?;
     let revision_id = Uuid::new_v4();
-    let storage_path = store_pdf(&state.upload_dir, revision_id, &bytes).await?;
+    let (filename, storage_path, size_bytes) =
+        store_multipart_pdf(&state.upload_dir, revision_id, multipart).await?;
     let revision_number = match insert_revision(
         &state.db,
         revision_id,
         drawing_id,
         &filename,
         &storage_path,
-        bytes.len() as i64,
+        size_bytes,
     )
     .await
     {
@@ -815,7 +931,7 @@ async fn upload_revision(
             drawing_id,
             revision_number,
             filename,
-            size_bytes: bytes.len() as i64,
+            size_bytes,
             status: "uploaded_unprocessed",
         }),
     ))
@@ -1982,8 +2098,95 @@ async fn review_comparison_candidate(
     ))
 }
 
+async fn ready(State(state): State<AppState>) -> Result<Json<HealthResponse>, ApiError> {
+    sqlx::query("SELECT 1")
+        .execute(&state.db)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(HealthResponse {
+        status: "ok",
+        service: "plandelta-api",
+    }))
+}
+
+async fn cors_middleware(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let origin = request
+        .headers()
+        .get(ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let Some(origin) = origin.filter(|value| state.allowed_origins.contains(value)) else {
+        return next.run(request).await;
+    };
+    if request.method() == Method::OPTIONS
+        && request
+            .headers()
+            .contains_key("access-control-request-method")
+    {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        apply_cors_headers(&mut response, &origin);
+        return response;
+    }
+    let mut response = next.run(request).await;
+    apply_cors_headers(&mut response, &origin);
+    response
+}
+
+fn apply_cors_headers(response: &mut Response, origin: &str) {
+    if let Ok(value) = HeaderValue::from_bytes(origin.as_bytes()) {
+        response
+            .headers_mut()
+            .insert("access-control-allow-origin", value);
+    }
+    response
+        .headers_mut()
+        .insert("vary", HeaderValue::from_static("Origin"));
+    response.headers_mut().insert(
+        "access-control-allow-methods",
+        HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
+    );
+    response.headers_mut().insert(
+        "access-control-allow-headers",
+        HeaderValue::from_static("Authorization, Content-Type"),
+    );
+    response
+        .headers_mut()
+        .insert("access-control-max-age", HeaderValue::from_static("600"));
+    response.headers_mut().insert(
+        "access-control-expose-headers",
+        HeaderValue::from_static("x-request-id"),
+    );
+}
+
+async fn request_metadata(request: Request, next: Next) -> Response {
+    let request_id = Uuid::new_v4().to_string();
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    if let Ok(value) = HeaderValue::from_bytes(request_id.as_bytes()) {
+        response.headers_mut().insert("x-request-id", value);
+    }
+    response.headers_mut().insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+        .headers_mut()
+        .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    response
+        .headers_mut()
+        .insert("cache-control", HeaderValue::from_static("no-store"));
+    eprintln!(
+        "request_id={request_id} method={} path={} status={}",
+        method,
+        path,
+        response.status().as_u16()
+    );
+    response
+}
+
 async fn authenticate(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
-    if request.uri().path() == "/health" {
+    if matches!(request.uri().path(), "/health" | "/ready") {
         return next.run(request).await;
     }
     let Some(header) = request
@@ -2182,6 +2385,7 @@ async fn inject_test_organization(mut request: Request, next: Next) -> Response 
 fn build_app(state: AppState) -> Router {
     let app = Router::new()
         .route("/health", get(health))
+        .route("/ready", get(ready))
         .route("/api/v1/pdf/inspect", post(inspect_pdf))
         .route("/api/v1/pdf/geometry", post(extract_geometry))
         .route("/api/v1/pdf/text", post(extract_pdf_text))
@@ -2243,6 +2447,31 @@ async fn connect_db(database_url: &str) -> Result<PgPool, sqlx::Error> {
     Ok(pool)
 }
 
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install termination signal handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(unix)]
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+
+    #[cfg(not(unix))]
+    ctrl_c.await;
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let upload_dir = PathBuf::from(
@@ -2259,9 +2488,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("PlanDelta API listening on {}", listener.local_addr()?);
 
-    let state = AppState { upload_dir, db };
-    let app = build_app(state.clone()).layer(middleware::from_fn_with_state(state, authenticate));
-    axum::serve(listener, app).await?;
+    let allowed_origins = env::var("PLANDELTA_ALLOWED_ORIGINS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+        .map(|origin| {
+            HeaderValue::from_bytes(origin.as_bytes())?;
+            Ok::<String, axum::http::header::InvalidHeaderValue>(origin.to_owned())
+        })
+        .collect::<Result<HashSet<_>, _>>()?;
+    let state = AppState {
+        upload_dir,
+        db,
+        allowed_origins: Arc::new(allowed_origins),
+    };
+    let app = build_app(state.clone())
+        .layer(middleware::from_fn_with_state(state.clone(), authenticate))
+        .layer(middleware::from_fn(request_metadata))
+        .layer(middleware::from_fn_with_state(state, cors_middleware));
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
 }
 
@@ -2421,7 +2669,11 @@ mod tests {
         let db = connect_db(&database_url)
             .await
             .expect("DATABASE_URL must point at a reachable Postgres instance for tests");
-        AppState { upload_dir, db }
+        AppState {
+            upload_dir,
+            db,
+            allowed_origins: Arc::new(HashSet::new()),
+        }
     }
 
     #[tokio::test]
@@ -2839,6 +3091,142 @@ mod tests {
         assert_eq!(payload["status"], "ok");
         assert_eq!(payload["service"], "plandelta-backend");
         tokio::fs::remove_dir_all(upload_dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn bearer_api_keys_are_required_and_revocation_is_enforced() {
+        use tower::ServiceExt;
+
+        let state = test_state().await;
+        let db = state.db.clone();
+        let token = format!("pd_live_{}", Uuid::new_v4().simple());
+        let digest = Sha256::digest(token.as_bytes()).to_vec();
+        let key_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO api_keys (id, organization_id, key_hash, label, is_admin)
+             VALUES ($1, '00000000-0000-0000-0000-000000000001', $2, 'Auth test', FALSE)",
+        )
+        .bind(key_id)
+        .bind(digest)
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let app = Router::new()
+            .route("/protected", get(|| async { StatusCode::OK }))
+            .layer(middleware::from_fn_with_state(state.clone(), authenticate));
+        let missing = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/protected")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+
+        let accepted = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/protected")
+                    .header(AUTHORIZATION, format!("Bearer {token}"))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(accepted.status(), StatusCode::OK);
+
+        sqlx::query("UPDATE api_keys SET revoked_at = now() WHERE id = $1")
+            .bind(key_id)
+            .execute(&db)
+            .await
+            .unwrap();
+        let revoked = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/protected")
+                    .header(AUTHORIZATION, format!("Bearer {token}"))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn cors_allows_only_configured_origins() {
+        use tower::ServiceExt;
+
+        let mut state = test_state().await;
+        state.allowed_origins = Arc::new(HashSet::from(["https://plandelta.example".to_owned()]));
+        let app = Router::new()
+            .route("/protected", get(|| async { StatusCode::OK }))
+            .layer(middleware::from_fn_with_state(state, cors_middleware));
+
+        let allowed = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("OPTIONS")
+                    .uri("/protected")
+                    .header(ORIGIN, "https://plandelta.example")
+                    .header("access-control-request-method", "POST")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(allowed.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            allowed
+                .headers()
+                .get("access-control-allow-origin")
+                .unwrap(),
+            "https://plandelta.example"
+        );
+
+        let denied = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("OPTIONS")
+                    .uri("/protected")
+                    .header(ORIGIN, "https://evil.example")
+                    .header("access-control-request-method", "POST")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(denied
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn readiness_endpoint_checks_postgres() {
+        use tower::ServiceExt;
+
+        let app = build_app(test_state().await);
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/ready")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[tokio::test]

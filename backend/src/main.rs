@@ -168,9 +168,11 @@ async fn measure_pdf_geometry(
     let mut unit = None;
     let mut scale_uncertainty_percent = None;
 
-    while let Some(field) = multipart.next_field().await.map_err(|_| {
-        ApiError::bad_request("invalid multipart measurement request")
-    })? {
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|_| ApiError::bad_request("invalid multipart measurement request"))?
+    {
         let name = field.name().unwrap_or("").to_owned();
         match name.as_str() {
             "file" => {
@@ -181,19 +183,23 @@ async fn measure_pdf_geometry(
                     .file_name()
                     .ok_or_else(|| ApiError::bad_request("PDF must have a filename"))?
                     .to_owned();
-                let bytes = field.bytes().await.map_err(|_| {
-                    ApiError::bad_request("could not read uploaded PDF")
-                })?;
+                let bytes = field
+                    .bytes()
+                    .await
+                    .map_err(|_| ApiError::bad_request("could not read uploaded PDF"))?;
                 validate_pdf(&filename, &bytes).map_err(ApiError::bad_request)?;
                 pdf = Some(bytes);
             }
             "units_per_pdf_point" => {
                 if units_per_pdf_point.is_some() {
-                    return Err(ApiError::bad_request("units_per_pdf_point must be supplied once"));
+                    return Err(ApiError::bad_request(
+                        "units_per_pdf_point must be supplied once",
+                    ));
                 }
-                let value = field.text().await.map_err(|_| {
-                    ApiError::bad_request("invalid units_per_pdf_point")
-                })?;
+                let value = field
+                    .text()
+                    .await
+                    .map_err(|_| ApiError::bad_request("invalid units_per_pdf_point"))?;
                 units_per_pdf_point = Some(value.parse::<f64>().map_err(|_| {
                     ApiError::bad_request("units_per_pdf_point must be numeric")
                 })?);
@@ -202,17 +208,23 @@ async fn measure_pdf_geometry(
                 if unit.is_some() {
                     return Err(ApiError::bad_request("unit must be supplied once"));
                 }
-                unit = Some(field.text().await.map_err(|_| {
-                    ApiError::bad_request("invalid unit")
-                })?);
+                unit = Some(
+                    field
+                        .text()
+                        .await
+                        .map_err(|_| ApiError::bad_request("invalid unit"))?,
+                );
             }
             "scale_uncertainty_percent" => {
                 if scale_uncertainty_percent.is_some() {
-                    return Err(ApiError::bad_request("scale_uncertainty_percent must be supplied once"));
+                    return Err(ApiError::bad_request(
+                        "scale_uncertainty_percent must be supplied once",
+                    ));
                 }
-                let value = field.text().await.map_err(|_| {
-                    ApiError::bad_request("invalid scale_uncertainty_percent")
-                })?;
+                let value = field
+                    .text()
+                    .await
+                    .map_err(|_| ApiError::bad_request("invalid scale_uncertainty_percent"))?;
                 scale_uncertainty_percent = Some(value.parse::<f64>().map_err(|_| {
                     ApiError::bad_request("scale_uncertainty_percent must be numeric")
                 })?);

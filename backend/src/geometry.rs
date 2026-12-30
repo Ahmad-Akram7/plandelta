@@ -143,10 +143,7 @@ pub fn extract(bytes: &[u8]) -> Result<GeometryDocument, String> {
             height,
             coordinate_system: "crop_box_top_left_points",
             paths: extracted,
-            unsupported_geometry_operators: extraction
-                .unsupported_operators
-                .into_iter()
-                .collect(),
+            unsupported_geometry_operators: extraction.unsupported_operators.into_iter().collect(),
             unsupported_geometry_operator_count: extraction.unsupported_operator_count,
         });
     }

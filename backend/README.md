@@ -97,17 +97,17 @@ cap documents at 500 pages and 100,000 decoded page-content operators.
 
 ## Current limits and security
 
-PlanDelta now performs limited PDF parsing for inspection; it is not yet a
-drawing comparison, rendering, or measurement engine. A PDF header check is
-only a format sanity check and does not establish that a file is valid, safe to
-render, or free of malicious content. The inspection endpoint passes uploaded
-PDF bytes to a PDF parsing library, so parsing untrusted files expands the
-attack surface even though page and decoded-operator limits are enforced.
+PlanDelta implements PDF inspection, partial vector geometry extraction, text extraction,
+page-level vector comparison, calibrated straight-path and eligible polygon
+measurements, BOQ takeoffs, quantity deltas, explicit BOQ rates, and indicative
+cost-impact calculations. It also implements bearer API-key authentication,
+organization-scoped project data, server-persisted comparison sessions, and
+append-only comparison review events.
 
-Authentication, organization isolation, malware scanning, and PDF
-normalization are not implemented. Do not expose this service to the public
-internet or upload confidential drawings to an exposed instance until those
-controls and appropriate resource isolation are in place.
+A PDF header check is only a format sanity check; it does not establish that a
+file is valid, safe to render, or free of malicious content. Parsing untrusted
+PDFs expands the attack surface. Page, operator, and upload-size limits are
+defensive bounds, not a malware scanner or a complete parser sandbox.
 
 
 ### Vector path comparison
@@ -210,7 +210,7 @@ curl -X POST http://127.0.0.1:3000/api/v1/quantity-delta \
 
 A BOQ item must be mapped in both takeoffs before a delta is calculated. A missing mapping is returned with a status and null delta; it is never assumed to mean zero quantity. Compatible length and area units are converted to the BOQ item's declared unit. Uncertainty for a revision delta is conservatively summed across the two takeoffs.
 
-Takeoffs are append-only through this API; no update or delete endpoint is provided. This is not yet a tamper-proof audit ledger: database administrators can alter records, and authentication, authorization, tenant isolation, and server-side approval workflows are not implemented. Only manually assigned extracted path geometry is included. Form XObjects, clipping, stroke width, symbols, text, curved-path measurements, and drawing semantics remain outside the supported measurement coverage. Do not treat the outputs as certified quantities, engineering approval, or monetary impact.
+Takeoffs have no update or delete endpoint. Organization ownership and API-key authorization are enforced by the backend. The separate comparison-review ledger is protected by database triggers against ordinary update/delete operations, but it is not cryptographically tamper-proof and remains subject to database-superuser access. Only manually assigned extracted path geometry is included. Form XObjects, clipping, stroke width, symbols, text, curved-path measurements, and drawing semantics remain outside the supported measurement coverage. Do not treat the outputs as certified quantities, engineering approval, or monetary impact.
 
 
 ## BOQ rates and indicative revision cost impact
@@ -256,7 +256,7 @@ curl -X DELETE http://127.0.0.1:3000/api/v1/api-keys/API_KEY_UUID \
   -H "Authorization: Bearer $PLANDELTA_BOOTSTRAP_API_KEY"
 ```
 
-Keys are organization-bound and revocable. This phase adds authentication context, but project-level tenant scoping is a separate follow-on change; do not expose this intermediate build as a multi-tenant production service. There is no user/password login, SSO, role hierarchy, rate limiting, or automated key rotation yet.
+Keys are organization-bound and revocable. Project, drawing, revision, BOQ, takeoff, rate, cost-impact, and comparison-review operations are scoped to the authenticated organization. This is API-key authentication rather than end-user login or SSO; fine-grained roles, project-level permissions, rate limiting, and automated key rotation are not implemented.
 
 
 ## Organization provisioning and tenant isolation
@@ -333,3 +333,36 @@ Form XObject traversal remains unsupported and is reported through the unsupport
 - The server handles Ctrl+C and SIGTERM with graceful shutdown.
 
 Still required before broad production exposure: TLS termination, secret-manager integration, rate limiting, backup/restore drills, object storage and retention policy, monitoring/alerting, security testing, and an external identity/SSO option. Do not expose the API over plaintext HTTP.
+
+
+## Organizations and comparison audit API
+
+The bootstrap administrator key is supplied through PLANDELTA_BOOTSTRAP_API_KEY. Use it to provision an organization with POST /api/v1/organizations. The response includes the new organization's initial API key once; store it securely. All project and business-data routes require a bearer key and are scoped to that key's organization. The browser workspace accepts the key in page memory; do not put it in a public frontend environment variable.
+
+Comparison audit endpoints:
+
+- POST /api/v1/comparison-sessions: persist comparison metadata and candidate regions.
+- GET /api/v1/comparison-sessions: list sessions for the authenticated organization.
+- GET /api/v1/comparison-sessions/{session_id}: retrieve a session and its review history.
+- POST /api/v1/comparison-sessions/{session_id}/candidates/{candidate_key}/reviews: append a review event.
+
+Database triggers reject updates and deletes to comparison sessions, candidates, and review events. This is application/database-level append-only protection, not cryptographic notarization; a database superuser can still alter the database. Source PDFs and rendered previews are not stored in this audit ledger.
+
+## Production deployment
+
+The root Dockerfile builds a minimal runtime image for the Rust API. compose.production.yaml runs the API and PostgreSQL with persistent volumes. Create a deployment environment file from .env.production.example and set:
+
+- DATABASE_URL: PostgreSQL connection string; URL-encode special characters in credentials.
+- PLANDELTA_BOOTSTRAP_API_KEY: unique secret with 32–256 characters.
+- PLANDELTA_ALLOWED_ORIGINS: comma-separated exact HTTPS browser origins.
+- POSTGRES_USER, POSTGRES_PASSWORD, and POSTGRES_DB: database bootstrap settings.
+- PLANDELTA_PORT: optional host loopback port (default 3000).
+
+Run:
+
+```sh
+docker compose --env-file .env.production -f compose.production.yaml up -d --build
+curl -fsS http://127.0.0.1:3000/ready
+```
+
+The Compose template binds the API to host loopback for a host-level TLS reverse proxy. It does not provision a domain, certificate, firewall, managed database, secret manager, backup system, object storage, or monitoring. Before handling confidential drawings, configure HTTPS, restrict network access, establish tested database and upload-volume backups, define retention, and perform an independent security review. The PostgreSQL service is not published on a host port by the production template.

@@ -39,3 +39,7 @@ The comparison workspace accepts two local PDF files and displays the selected p
 This visual-difference pass now estimates and corrects small x/y translations before pixel comparison. Registration uses downsampled grayscale samples and searches within 2% of page dimensions; shifts with less than 1% error improvement or estimates at the search boundary are rejected. It does not correct rotation, scale, skew, or non-linear page distortion. Rasterization and lineweight differences can still create false candidates. Review statuses and results are not uploaded or persisted. No measurement or engineering approval is inferred.
 
 Run the registration self-tests and production build with `npm run build`.
+
+### Saved comparison sessions
+
+The comparison workspace can save rendered page comparisons, candidate regions, and review decisions in browser IndexedDB. Saved sessions can be loaded or deleted from the workspace. Original PDF files are not stored by this feature; reopen them separately to run another comparison. Browser-local sessions do not sync across devices and are not an immutable audit record. Clearing this site's browser data may remove them.

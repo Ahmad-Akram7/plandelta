@@ -1696,8 +1696,18 @@ async fn bootstrap_api_key(db: &PgPool) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
+#[cfg(test)]
+async fn inject_test_organization(mut request: Request, next: Next) -> Response {
+    request.extensions_mut().insert(OrganizationContext {
+        id: Uuid::parse_str("00000000-0000-0000-0000-000000000001")
+            .expect("static test organization UUID is valid"),
+        is_admin: true,
+    });
+    next.run(request).await
+}
+
 fn build_app(state: AppState) -> Router {
-    Router::new()
+    let app = Router::new()
         .route("/health", get(health))
         .route("/api/v1/pdf/inspect", post(inspect_pdf))
         .route("/api/v1/pdf/geometry", post(extract_geometry))
@@ -1733,7 +1743,10 @@ fn build_app(state: AppState) -> Router {
             post(upload_revision).get(list_revisions),
         )
         .layer(DefaultBodyLimit::max(2 * MAX_UPLOAD_BYTES + 1024 * 1024))
-        .with_state(state)
+        .with_state(state);
+    #[cfg(test)]
+    let app = app.layer(middleware::from_fn(inject_test_organization));
+    app
 }
 
 async fn connect_db(database_url: &str) -> Result<PgPool, sqlx::Error> {

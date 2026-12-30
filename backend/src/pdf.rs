@@ -68,7 +68,7 @@ pub fn inspect(bytes: &[u8]) -> Result<PdfDocumentInfo, String> {
             .get_dictionary(page_id)
             .map_err(|_| "PDF page dictionary is invalid".to_owned())?;
         let media_box = page_box(&document, page_id, b"MediaBox")?;
-        let crop_box = page_box(&document, page_id, b"CropBox").or_else(|_| Ok(media_box))?;
+        let crop_box = page_box(&document, page_id, b"CropBox").or_else(|_| Ok::<[f64; 4], String>(media_box))?;
         let rotation_degrees = inherited_page_value(&document, page_id, b"Rotate")
             .ok()
             .and_then(|value| object_number(&value))
@@ -137,7 +137,7 @@ fn page_box(document: &Document, page_id: (u32, u16), key: &[u8]) -> Result<[f64
 fn object_number(object: &Object) -> Option<f64> {
     match object {
         Object::Integer(value) => Some(*value as f64),
-        Object::Real(value) => Some(*value),
+        Object::Real(value) => Some(f64::from(*value)),
         _ => None,
     }
 }
@@ -162,7 +162,7 @@ fn convert_operand(object: &Object) -> PdfOperand {
         Object::Null => PdfOperand::Null,
         Object::Boolean(value) => PdfOperand::Boolean(*value),
         Object::Integer(value) => PdfOperand::Number(*value as f64),
-        Object::Real(value) => PdfOperand::Number(*value),
+        Object::Real(value) => PdfOperand::Number(f64::from(*value)),
         Object::Name(value) => PdfOperand::Name(String::from_utf8_lossy(value).into_owned()),
         Object::String(value, _) => {
             let hex = value.iter().map(|byte| format!("{byte:02x}")).collect();

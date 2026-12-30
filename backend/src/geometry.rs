@@ -143,7 +143,10 @@ pub fn extract(bytes: &[u8]) -> Result<GeometryDocument, String> {
             height,
             coordinate_system: "crop_box_top_left_points",
             paths: extracted,
-            unsupported_geometry_operators: extraction.unsupported_operators.into_iter().collect(),
+            unsupported_geometry_operators: extraction
+                .unsupported_operators
+                .into_iter()
+                .collect(),
             unsupported_geometry_operator_count: extraction.unsupported_operator_count,
         });
     }
@@ -274,7 +277,10 @@ fn paths(ops: &[Operation]) -> Result<PathExtraction, String> {
                     (v[0], v[1] + v[3]),
                 ] {
                     let point = m.point(x, y);
-                    cur.push(PathSegment::LineTo { x: point.0, y: point.1 });
+                    cur.push(PathSegment::LineTo {
+                        x: point.0,
+                        y: point.1,
+                    });
                 }
                 cur.push(PathSegment::Close);
                 current_point = Some(first);

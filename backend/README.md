@@ -275,3 +275,12 @@ The response includes the new organization's API key once. Save it securely. Org
 Projects are assigned to an organization. Drawing, revision, BOQ, takeoff, rate, and cost-impact operations are scoped through the authenticated organization. Cross-organization IDs return not-found responses. The original project rows are assigned to the initial default organization by migration. The browser workspace accepts an API key in its header field and sends it only in bearer authorization headers; the key is held in memory for the current page session.
 
 This is API-key authentication, not user identity or enterprise SSO. It does not yet provide role-based project permissions, key expiry/rotation policy, request rate limiting, or tamper-evident audit logging. The API key must be transported over HTTPS in production.
+
+
+## Tenant isolation implementation
+
+Migration `0005_project_tenant_isolation.sql` assigns existing projects to the initial organization and adds organization ownership. All persisted project workflows scope access through the organization resolved from the bearer API key: projects, drawings, revisions, BOQ items, takeoffs, rates, and cost-impact calculations. IDs belonging to another organization return not-found responses. The default project is created independently per organization under a transaction-scoped advisory lock.
+
+The bootstrap administrator key can create organizations at `POST /api/v1/organizations`. Organization keys can create and revoke additional keys but cannot provision organizations. The browser workspace accepts a key in its header input and sends it as an authorization header. Keys are held in page memory only.
+
+This does not provide SSO, user accounts, fine-grained role-based access, key expiry/rotation policy, rate limiting, or tamper-evident audit logging.

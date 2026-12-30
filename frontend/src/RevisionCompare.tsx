@@ -131,12 +131,13 @@ async function comparePage(
   newFile: File,
   pageNumber: number,
 ): Promise<Comparison> {
-  const [oldPdf, newPdf] = await Promise.all([
-    pdfjsLib.getDocument({ data: new Uint8Array(await oldFile.arrayBuffer()) }).promise,
-    pdfjsLib.getDocument({ data: new Uint8Array(await newFile.arrayBuffer()) }).promise,
-  ]);
+  const oldTask = pdfjsLib.getDocument({ data: new Uint8Array(await oldFile.arrayBuffer()) });
+  const newTask = pdfjsLib.getDocument({ data: new Uint8Array(await newFile.arrayBuffer()) });
+  let oldPdf: pdfjsLib.PDFDocumentProxy | undefined;
+  let newPdf: pdfjsLib.PDFDocumentProxy | undefined;
 
   try {
+    [oldPdf, newPdf] = await Promise.all([oldTask.promise, newTask.promise]);
     const pageCount = Math.min(oldPdf.numPages, newPdf.numPages);
     if (pageNumber < 1 || pageNumber > pageCount) {
       throw new Error(`Choose a page between 1 and ${pageCount}.`);
@@ -209,7 +210,7 @@ async function comparePage(
       regions,
     };
   } finally {
-    await Promise.all([oldPdf.destroy(), newPdf.destroy()]);
+    await Promise.all([oldTask.destroy(), newTask.destroy()]);
   }
 }
 

@@ -1,5 +1,6 @@
 mod geometry;
 mod pdf;
+mod pdf_text;
 
 use std::{env, path::Path, path::PathBuf};
 
@@ -138,6 +139,14 @@ async fn extract_geometry(
 ) -> Result<Json<geometry::GeometryDocument>, ApiError> {
     let (_filename, bytes) = extract_single_pdf(multipart).await?;
     let result = geometry::extract(&bytes).map_err(ApiError::bad_request)?;
+    Ok(Json(result))
+}
+
+async fn extract_pdf_text(
+    multipart: Multipart,
+) -> Result<Json<pdf_text::PdfTextDocument>, ApiError> {
+    let (_filename, bytes) = extract_single_pdf(multipart).await?;
+    let result = pdf_text::extract(&bytes).map_err(ApiError::bad_request)?;
     Ok(Json(result))
 }
 
@@ -528,6 +537,7 @@ fn build_app(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/api/v1/pdf/inspect", post(inspect_pdf))
         .route("/api/v1/pdf/geometry", post(extract_geometry))
+        .route("/api/v1/pdf/text", post(extract_pdf_text))
         .route("/api/v1/projects", post(create_project).get(list_projects))
         .route(
             "/api/v1/projects/{project_id}/drawings",

@@ -142,3 +142,8 @@ Authenticated organizations can save comparison metadata and candidate-region ge
 ### Geometry extraction safeguards
 
 Vector geometry extraction now rejects malformed path operand counts, non-finite path coordinates, line/curve commands without a current point, and unbalanced graphics-state save/restore operations. This tightens parser correctness; it does not add Form XObject traversal, clipping reconstruction, stroke semantics, text, or symbol extraction.
+
+
+### Production safeguards
+
+Revision uploads are streamed to server storage with a 25 MiB per-file limit rather than buffered fully in application memory. The API exposes `/ready` for database readiness, request IDs, basic response security headers, explicit CORS origin allowlisting, and graceful shutdown. Configure `PLANDELTA_ALLOWED_ORIGINS` as a comma-separated list of exact frontend origins. An empty value disables cross-origin access.

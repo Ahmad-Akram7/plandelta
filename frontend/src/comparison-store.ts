@@ -46,8 +46,13 @@ async function requestResult<T>(mode: IDBTransactionMode, run: (store: IDBObject
   return new Promise((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, mode);
     const request = run(transaction.objectStore(STORE_NAME));
-    request.onsuccess = () => resolve(request.result);
+    let result: T;
+    request.onsuccess = () => {
+      result = request.result;
+    };
     request.onerror = () => reject(request.error ?? new Error("Comparison storage request failed."));
+    transaction.oncomplete = () => resolve(result);
+    transaction.onerror = () => reject(transaction.error ?? new Error("Comparison storage transaction failed."));
     transaction.onabort = () => reject(transaction.error ?? new Error("Comparison storage transaction failed."));
   });
 }

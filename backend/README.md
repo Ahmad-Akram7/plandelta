@@ -93,12 +93,3 @@ Authentication, organization isolation, malware scanning, and PDF
 normalization are not implemented. Do not expose this service to the public
 internet or upload confidential drawings to an exposed instance until those
 controls and appropriate resource isolation are in place.
-
-## Experimental vector geometry
-
-`POST /api/v1/pdf/geometry` returns extracted move, line, cubic-curve and
-rectangle path segments with graphics-state transformation matrices applied.
-Coordinates remain in transformed PDF user space. Page rotation and CropBox
-offsets, clipping, Form XObjects, text decoding, and measurement inference are
-not implemented. Output is inspection data, not verified quantities or a
-revision comparison.

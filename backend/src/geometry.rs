@@ -43,7 +43,7 @@ fn paths(ops:&[Operation])->Result<Vec<VectorPath>,String>{
    "m" if v.len()==2=>{let(x,y)=m.point(v[0],v[1]);cur.push(PathSegment::MoveTo{x,y})},
    "l" if v.len()==2=>{let(x,y)=m.point(v[0],v[1]);cur.push(PathSegment::LineTo{x,y})},
    "c" if v.len()==6=>{let(x1,y1)=m.point(v[0],v[1]);let(x2,y2)=m.point(v[2],v[3]);let(x3,y3)=m.point(v[4],v[5]);cur.push(PathSegment::CurveTo{x1,y1,x2,y2,x3,y3})},
-   "re" if v.len()==4=>{for (x,y) in [(v[0],v[1]),(v[0]+v[2],v[1]),(v[0]+v[2],v[1]+v[3]),(v[0],v[1]+v[3])] {let(x,y)=m.point(x,y);cur.push(if cur.is_empty(){PathSegment::MoveTo{x,y}}else{PathSegment::LineTo{x,y}})}cur.push(PathSegment::Close)},
+   "re" if v.len()==4=>{let(x,y)=m.point(v[0],v[1]);cur.push(PathSegment::MoveTo{x,y});for (x,y) in [(v[0]+v[2],v[1]),(v[0]+v[2],v[1]+v[3]),(v[0],v[1]+v[3])] {let(x,y)=m.point(x,y);cur.push(PathSegment::LineTo{x,y})}cur.push(PathSegment::Close)},
    "h"=>cur.push(PathSegment::Close),
    "S"|"s"|"f"|"F"|"f*"|"B"|"B*"|"b"|"b*"=>if !cur.is_empty(){if matches!(op.operator.as_str(),"s"|"b"|"b*"){cur.push(PathSegment::Close)}out.push(VectorPath{segments:std::mem::take(&mut cur),paint_operator:op.operator.clone()})},
    "n"=>cur.clear(),_=>{}

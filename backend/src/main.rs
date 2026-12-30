@@ -1,21 +1,24 @@
 use std::{env, path::Path, path::PathBuf};
 
 use axum::{
-    extract::{DefaultBodyLimit, Multipart, State},
+    extract::{DefaultBodyLimit, Multipart, Path as AxumPath, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sqlx::{postgres::PgPoolOptions, PgPool};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
+const DEFAULT_PROJECT_NAME: &str = "Default";
 
 #[derive(Clone)]
 struct AppState {
     upload_dir: PathBuf,
+    db: PgPool,
 }
 
 #[derive(Serialize)]
@@ -25,42 +28,74 @@ struct HealthResponse {
 }
 
 #[derive(Serialize)]
-struct UploadResponse {
+struct ProjectResponse {
     id: Uuid,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct CreateProjectRequest {
+    name: String,
+}
+
+#[derive(Serialize)]
+struct DrawingResponse {
+    id: Uuid,
+    project_id: Uuid,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct CreateDrawingRequest {
+    name: String,
+}
+
+#[derive(Serialize)]
+struct RevisionResponse {
+    id: Uuid,
+    drawing_id: Uuid,
+    revision_number: i32,
     filename: String,
-    size_bytes: usize,
+    size_bytes: i64,
     status: &'static str,
 }
 
 #[derive(Serialize)]
 struct ErrorResponse {
-    error: &'static str,
+    error: String,
 }
 
 struct ApiError {
     status: StatusCode,
-    message: &'static str,
+    message: String,
 }
 
 impl ApiError {
-    fn bad_request(message: &'static str) -> Self {
+    fn bad_request(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
-            message,
+            message: message.into(),
+        }
+    }
+
+    fn not_found(message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            message: message.into(),
         }
     }
 
     fn internal() -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: "upload could not be stored",
+            message: "an internal error occurred".to_owned(),
         }
     }
 
     fn payload_too_large() -> Self {
         Self {
             status: StatusCode::PAYLOAD_TOO_LARGE,
-            message: "the PDF exceeds the 25 MiB upload limit",
+            message: "the PDF exceeds the 25 MiB upload limit".to_owned(),
         }
     }
 }
@@ -77,6 +112,18 @@ impl IntoResponse for ApiError {
     }
 }
 
+// A database error for a parent lookup (foreign key violation, code 23503) means
+// the caller referenced a project/drawing id that does not exist.
+fn db_error(error: sqlx::Error) -> ApiError {
+    if let sqlx::Error::Database(ref db_err) = error {
+        if db_err.code().as_deref() == Some("23503") {
+            return ApiError::not_found("the referenced project or drawing does not exist");
+        }
+    }
+    eprintln!("database error: {error}");
+    ApiError::internal()
+}
+
 async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok",
@@ -84,10 +131,109 @@ async fn health() -> Json<HealthResponse> {
     })
 }
 
-async fn upload_drawing(
+async fn get_or_create_default_project(db: &PgPool) -> Result<Uuid, sqlx::Error> {
+    if let Some((id,)) = sqlx::query_as::<_, (Uuid,)>("SELECT id FROM projects WHERE name = $1")
+        .bind(DEFAULT_PROJECT_NAME)
+        .fetch_optional(db)
+        .await?
+    {
+        return Ok(id);
+    }
+    let (id,): (Uuid,) = sqlx::query_as("INSERT INTO projects (name) VALUES ($1) RETURNING id")
+        .bind(DEFAULT_PROJECT_NAME)
+        .fetch_one(db)
+        .await?;
+    Ok(id)
+}
+
+async fn create_project(
     State(state): State<AppState>,
+    Json(request): Json<CreateProjectRequest>,
+) -> Result<(StatusCode, Json<ProjectResponse>), ApiError> {
+    let name = request.name.trim();
+    if name.is_empty() {
+        return Err(ApiError::bad_request("project name must not be empty"));
+    }
+    let (id,): (Uuid,) = sqlx::query_as("INSERT INTO projects (name) VALUES ($1) RETURNING id")
+        .bind(name)
+        .fetch_one(&state.db)
+        .await
+        .map_err(db_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ProjectResponse {
+            id,
+            name: name.to_owned(),
+        }),
+    ))
+}
+
+async fn list_projects(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ProjectResponse>>, ApiError> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM projects ORDER BY name")
+        .fetch_all(&state.db)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, name)| ProjectResponse { id, name })
+            .collect(),
+    ))
+}
+
+async fn create_drawing(
+    State(state): State<AppState>,
+    AxumPath(project_id): AxumPath<Uuid>,
+    Json(request): Json<CreateDrawingRequest>,
+) -> Result<(StatusCode, Json<DrawingResponse>), ApiError> {
+    let name = request.name.trim();
+    if name.is_empty() {
+        return Err(ApiError::bad_request("drawing name must not be empty"));
+    }
+    let (id,): (Uuid,) =
+        sqlx::query_as("INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id")
+            .bind(project_id)
+            .bind(name)
+            .fetch_one(&state.db)
+            .await
+            .map_err(db_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(DrawingResponse {
+            id,
+            project_id,
+            name: name.to_owned(),
+        }),
+    ))
+}
+
+async fn list_drawings(
+    State(state): State<AppState>,
+    AxumPath(project_id): AxumPath<Uuid>,
+) -> Result<Json<Vec<DrawingResponse>>, ApiError> {
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM drawings WHERE project_id = $1 ORDER BY name")
+            .bind(project_id)
+            .fetch_all(&state.db)
+            .await
+            .map_err(db_error)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, name)| DrawingResponse {
+                id,
+                project_id,
+                name,
+            })
+            .collect(),
+    ))
+}
+
+/// Reads exactly one PDF field named "file" out of a multipart request,
+/// validating it the same way regardless of which endpoint called it.
+async fn extract_single_pdf(
     mut multipart: Multipart,
-) -> Result<(StatusCode, Json<UploadResponse>), ApiError> {
+) -> Result<(String, axum::body::Bytes), ApiError> {
     let mut uploaded: Option<(String, axum::body::Bytes)> = None;
 
     while let Some(field) = multipart.next_field().await.map_err(|error| {
@@ -95,9 +241,9 @@ async fn upload_drawing(
         ApiError {
             status,
             message: if status == StatusCode::PAYLOAD_TOO_LARGE {
-                "request exceeds the upload limit"
+                "request exceeds the upload limit".to_owned()
             } else {
-                "invalid multipart request"
+                "invalid multipart request".to_owned()
             },
         }
     })? {
@@ -118,9 +264,9 @@ async fn upload_drawing(
             ApiError {
                 status,
                 message: if status == StatusCode::PAYLOAD_TOO_LARGE {
-                    "request exceeds the upload limit"
+                    "request exceeds the upload limit".to_owned()
                 } else {
-                    "could not read uploaded file"
+                    "could not read uploaded file".to_owned()
                 },
             }
         })?;
@@ -132,11 +278,12 @@ async fn upload_drawing(
         uploaded = Some((filename, bytes));
     }
 
-    let (filename, bytes) =
-        uploaded.ok_or_else(|| ApiError::bad_request("no PDF file was supplied"))?;
+    uploaded.ok_or_else(|| ApiError::bad_request("no PDF file was supplied"))
+}
 
-    let id = Uuid::new_v4();
-    let path = state.upload_dir.join(format!("{id}.pdf"));
+async fn store_pdf(upload_dir: &Path, id: Uuid, bytes: &[u8]) -> Result<String, ApiError> {
+    let storage_path = format!("{id}.pdf");
+    let path = upload_dir.join(&storage_path);
     let mut file = tokio::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -144,20 +291,196 @@ async fn upload_drawing(
         .await
         .map_err(|_| ApiError::internal())?;
 
-    if file.write_all(&bytes).await.is_err() {
+    if file.write_all(bytes).await.is_err() {
         drop(file);
         let _ = tokio::fs::remove_file(&path).await;
         return Err(ApiError::internal());
     }
+    Ok(storage_path)
+}
+
+/// Inserts a revision under a lock on the parent drawing row, so two concurrent
+/// uploads to the same drawing cannot be assigned the same revision_number.
+/// Takes the revision id so the caller can use the same id as the stored
+/// file's name before the row exists.
+async fn insert_revision(
+    db: &PgPool,
+    id: Uuid,
+    drawing_id: Uuid,
+    filename: &str,
+    storage_path: &str,
+    size_bytes: i64,
+) -> Result<i32, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT id FROM drawings WHERE id = $1 FOR UPDATE")
+        .bind(drawing_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| sqlx::Error::RowNotFound)?;
+
+    let (next_number,): (i32,) = sqlx::query_as(
+        "SELECT COALESCE(MAX(revision_number), 0) + 1 FROM revisions WHERE drawing_id = $1",
+    )
+    .bind(drawing_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO revisions (id, drawing_id, revision_number, filename, storage_path, size_bytes)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(id)
+    .bind(drawing_id)
+    .bind(next_number)
+    .bind(filename)
+    .bind(storage_path)
+    .bind(size_bytes)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(next_number)
+}
+
+fn revision_not_found(error: sqlx::Error) -> ApiError {
+    if matches!(error, sqlx::Error::RowNotFound) {
+        return ApiError::not_found("the drawing does not exist");
+    }
+    db_error(error)
+}
+
+/// POST /api/v1/drawings: upload a PDF, auto-creating a drawing (and, the first
+/// time, a default project) for it. Kept for compatibility with the existing
+/// single-step upload workspace; use POST /api/v1/drawings/:id/revisions to add
+/// later revisions to a drawing this created.
+async fn upload_new_drawing(
+    State(state): State<AppState>,
+    multipart: Multipart,
+) -> Result<(StatusCode, Json<RevisionResponse>), ApiError> {
+    let (filename, bytes) = extract_single_pdf(multipart).await?;
+    let drawing_name = Path::new(&filename)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(&filename)
+        .to_owned();
+
+    let project_id = get_or_create_default_project(&state.db)
+        .await
+        .map_err(db_error)?;
+    let (drawing_id,): (Uuid,) =
+        sqlx::query_as("INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id")
+            .bind(project_id)
+            .bind(&drawing_name)
+            .fetch_one(&state.db)
+            .await
+            .map_err(db_error)?;
+
+    let revision_id = Uuid::new_v4();
+    let storage_path = store_pdf(&state.upload_dir, revision_id, &bytes).await?;
+    let revision_number = match insert_revision(
+        &state.db,
+        revision_id,
+        drawing_id,
+        &filename,
+        &storage_path,
+        bytes.len() as i64,
+    )
+    .await
+    {
+        Ok(number) => number,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(state.upload_dir.join(&storage_path)).await;
+            return Err(revision_not_found(error));
+        }
+    };
 
     Ok((
         StatusCode::CREATED,
-        Json(UploadResponse {
-            id,
+        Json(RevisionResponse {
+            id: revision_id,
+            drawing_id,
+            revision_number,
             filename,
-            size_bytes: bytes.len(),
+            size_bytes: bytes.len() as i64,
             status: "uploaded_unprocessed",
         }),
+    ))
+}
+
+/// POST /api/v1/drawings/:id/revisions: add a new revision to an existing drawing.
+async fn upload_revision(
+    State(state): State<AppState>,
+    AxumPath(drawing_id): AxumPath<Uuid>,
+    multipart: Multipart,
+) -> Result<(StatusCode, Json<RevisionResponse>), ApiError> {
+    let (filename, bytes) = extract_single_pdf(multipart).await?;
+    let revision_id = Uuid::new_v4();
+    let storage_path = store_pdf(&state.upload_dir, revision_id, &bytes).await?;
+    let revision_number = match insert_revision(
+        &state.db,
+        revision_id,
+        drawing_id,
+        &filename,
+        &storage_path,
+        bytes.len() as i64,
+    )
+    .await
+    {
+        Ok(number) => number,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(state.upload_dir.join(&storage_path)).await;
+            return Err(revision_not_found(error));
+        }
+    };
+
+    Ok((
+        StatusCode::CREATED,
+        Json(RevisionResponse {
+            id: revision_id,
+            drawing_id,
+            revision_number,
+            filename,
+            size_bytes: bytes.len() as i64,
+            status: "uploaded_unprocessed",
+        }),
+    ))
+}
+
+async fn list_revisions(
+    State(state): State<AppState>,
+    AxumPath(drawing_id): AxumPath<Uuid>,
+) -> Result<Json<Vec<RevisionResponse>>, ApiError> {
+    let exists: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM drawings WHERE id = $1")
+        .bind(drawing_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(db_error)?;
+    if exists.is_none() {
+        return Err(ApiError::not_found("the drawing does not exist"));
+    }
+
+    let rows: Vec<(Uuid, i32, String, i64)> = sqlx::query_as(
+        "SELECT id, revision_number, filename, size_bytes FROM revisions
+         WHERE drawing_id = $1 ORDER BY revision_number",
+    )
+    .bind(drawing_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
+
+    Ok(Json(
+        rows.into_iter()
+            .map(
+                |(id, revision_number, filename, size_bytes)| RevisionResponse {
+                    id,
+                    drawing_id,
+                    revision_number,
+                    filename,
+                    size_bytes,
+                    status: "uploaded_unprocessed",
+                },
+            )
+            .collect(),
     ))
 }
 
@@ -186,9 +509,27 @@ fn validate_pdf(filename: &str, bytes: &[u8]) -> Result<(), &'static str> {
 fn build_app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
-        .route("/api/v1/drawings", post(upload_drawing))
+        .route("/api/v1/projects", post(create_project).get(list_projects))
+        .route(
+            "/api/v1/projects/{project_id}/drawings",
+            post(create_drawing).get(list_drawings),
+        )
+        .route("/api/v1/drawings", post(upload_new_drawing))
+        .route(
+            "/api/v1/drawings/{drawing_id}/revisions",
+            post(upload_revision).get(list_revisions),
+        )
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 1024 * 1024))
         .with_state(state)
+}
+
+async fn connect_db(database_url: &str) -> Result<PgPool, sqlx::Error> {
+    let pool = PgPoolOptions::new()
+        .max_connections(10)
+        .connect(database_url)
+        .await?;
+    sqlx::migrate!("./migrations").run(&pool).await?;
+    Ok(pool)
 }
 
 #[tokio::main]
@@ -198,11 +539,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     tokio::fs::create_dir_all(&upload_dir).await?;
 
+    let database_url = env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/plandelta".to_owned());
+    let db = connect_db(&database_url).await?;
+
     let address = env::var("PLANDELTA_BIND").unwrap_or_else(|_| "127.0.0.1:3000".to_owned());
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("PlanDelta API listening on {}", listener.local_addr()?);
 
-    axum::serve(listener, build_app(AppState { upload_dir })).await?;
+    axum::serve(listener, build_app(AppState { upload_dir, db })).await?;
     Ok(())
 }
 
@@ -255,6 +600,7 @@ mod tests {
     }
 
     fn multipart_request(
+        uri: &str,
         filename: &str,
         file_bytes: &[u8],
     ) -> axum::http::Request<axum::body::Body> {
@@ -268,7 +614,7 @@ mod tests {
 
         axum::http::Request::builder()
             .method("POST")
-            .uri("/api/v1/drawings")
+            .uri(uri)
             .header(
                 "content-type",
                 format!("multipart/form-data; boundary={boundary}"),
@@ -277,18 +623,34 @@ mod tests {
             .unwrap()
     }
 
+    /// Tests that touch the database read DATABASE_URL (falling back to the same
+    /// default the binary uses) and run migrations against it, same as `main`.
+    /// Requires a reachable, disposable Postgres instance.
+    async fn test_state() -> AppState {
+        let upload_dir = std::env::temp_dir().join(format!("plandelta-{}", Uuid::new_v4()));
+        tokio::fs::create_dir_all(&upload_dir).await.unwrap();
+        let database_url = env::var("DATABASE_URL")
+            .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/plandelta".to_owned());
+        let db = connect_db(&database_url)
+            .await
+            .expect("DATABASE_URL must point at a reachable Postgres instance for tests");
+        AppState { upload_dir, db }
+    }
+
     #[tokio::test]
     async fn upload_endpoint_stores_pdf_and_returns_identifier() {
         use tower::ServiceExt;
 
-        let upload_dir = std::env::temp_dir().join(format!("plandelta-{}", Uuid::new_v4()));
-        tokio::fs::create_dir_all(&upload_dir).await.unwrap();
-        let app = build_app(AppState {
-            upload_dir: upload_dir.clone(),
-        });
+        let state = test_state().await;
+        let upload_dir = state.upload_dir.clone();
+        let app = build_app(state);
         let content = b"%PDF-1.7\nfixture";
         let response = app
-            .oneshot(multipart_request("drawing.pdf", content))
+            .oneshot(multipart_request(
+                "/api/v1/drawings",
+                "drawing.pdf",
+                content,
+            ))
             .await
             .unwrap();
 
@@ -300,6 +662,7 @@ mod tests {
         assert_eq!(payload["filename"], "drawing.pdf");
         assert_eq!(payload["size_bytes"], content.len());
         assert_eq!(payload["status"], "uploaded_unprocessed");
+        assert_eq!(payload["revision_number"], 1);
 
         let id = payload["id"].as_str().unwrap();
         let stored = tokio::fs::read(upload_dir.join(format!("{id}.pdf")))
@@ -313,32 +676,33 @@ mod tests {
     async fn upload_endpoint_rejects_non_pdf_content() {
         use tower::ServiceExt;
 
-        let upload_dir = std::env::temp_dir().join(format!("plandelta-{}", Uuid::new_v4()));
-        let app = build_app(AppState {
-            upload_dir: upload_dir.clone(),
-        });
+        let state = test_state().await;
+        let upload_dir = state.upload_dir.clone();
+        let app = build_app(state);
         let response = app
-            .oneshot(multipart_request("drawing.pdf", b"not a PDF"))
+            .oneshot(multipart_request(
+                "/api/v1/drawings",
+                "drawing.pdf",
+                b"not a PDF",
+            ))
             .await
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert!(!upload_dir.exists());
+        tokio::fs::remove_dir_all(upload_dir).await.unwrap();
     }
 
     #[tokio::test]
     async fn upload_endpoint_returns_413_for_oversized_pdf() {
         use tower::ServiceExt;
 
-        let upload_dir = std::env::temp_dir().join(format!("plandelta-{}", Uuid::new_v4()));
-        tokio::fs::create_dir_all(&upload_dir).await.unwrap();
-        let app = build_app(AppState {
-            upload_dir: upload_dir.clone(),
-        });
+        let state = test_state().await;
+        let upload_dir = state.upload_dir.clone();
+        let app = build_app(state);
         let mut content = vec![b'x'; MAX_UPLOAD_BYTES + 1];
         content[..5].copy_from_slice(b"%PDF-");
         let response = app
-            .oneshot(multipart_request("large.pdf", &content))
+            .oneshot(multipart_request("/api/v1/drawings", "large.pdf", &content))
             .await
             .unwrap();
 
@@ -352,8 +716,9 @@ mod tests {
     async fn health_endpoint_reports_ready() {
         use tower::ServiceExt;
 
-        let upload_dir = std::env::temp_dir().join(format!("plandelta-{}", Uuid::new_v4()));
-        let app = build_app(AppState { upload_dir });
+        let state = test_state().await;
+        let upload_dir = state.upload_dir.clone();
+        let app = build_app(state);
         let request = axum::http::Request::builder()
             .uri("/health")
             .body(axum::body::Body::empty())
@@ -367,5 +732,74 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(payload["status"], "ok");
         assert_eq!(payload["service"], "plandelta-backend");
+        tokio::fs::remove_dir_all(upload_dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn two_revisions_can_be_stored_and_retrieved_under_one_drawing() {
+        use tower::ServiceExt;
+
+        let state = test_state().await;
+        let upload_dir = state.upload_dir.clone();
+        let db = state.db.clone();
+        let app = build_app(state);
+
+        // Revision 1: creates the drawing.
+        let response = app
+            .clone()
+            .oneshot(multipart_request(
+                "/api/v1/drawings",
+                "site-plan.pdf",
+                b"%PDF-1.7\nrev1",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let first: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let drawing_id = first["drawing_id"].as_str().unwrap().to_owned();
+        assert_eq!(first["revision_number"], 1);
+
+        // Revision 2: added to the same drawing.
+        let response = app
+            .clone()
+            .oneshot(multipart_request(
+                &format!("/api/v1/drawings/{drawing_id}/revisions"),
+                "site-plan.pdf",
+                b"%PDF-1.7\nrev2",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let second: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(second["drawing_id"], drawing_id);
+        assert_eq!(second["revision_number"], 2);
+
+        // Both revisions are retrievable, in order, under that one drawing.
+        let request = axum::http::Request::builder()
+            .uri(format!("/api/v1/drawings/{drawing_id}/revisions"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let revisions: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(revisions.as_array().unwrap().len(), 2);
+        assert_eq!(revisions[0]["revision_number"], 1);
+        assert_eq!(revisions[1]["revision_number"], 2);
+
+        sqlx::query("DELETE FROM drawings WHERE id = $1::uuid")
+            .bind(&drawing_id)
+            .execute(&db)
+            .await
+            .unwrap();
+        tokio::fs::remove_dir_all(upload_dir).await.unwrap();
     }
 }

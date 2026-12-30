@@ -5,8 +5,16 @@ A small Rust HTTP service for the first application milestone.
 ## Requirements
 
 - Rust stable and Cargo
+- PostgreSQL 13+ reachable at `DATABASE_URL` (migrations run automatically on
+  startup)
 
 ## Run
+
+Start Postgres (or point `DATABASE_URL` at your own instance):
+
+```sh
+docker compose up -d postgres
+```
 
 From the repository root:
 
@@ -19,24 +27,46 @@ The service listens on `127.0.0.1:3000` by default and stores uploads in
 
 - `PLANDELTA_BIND`: listen address, for example `127.0.0.1:3000`
 - `PLANDELTA_UPLOAD_DIR`: upload directory
+- `DATABASE_URL`: Postgres connection string, defaults to
+  `postgres://postgres:postgres@localhost:5432/plandelta`
+
+## Data model
+
+- `projects`: top-level container, auto-created as `Default` the first time a
+  drawing is uploaded without an explicit project.
+- `drawings`: a named drawing within a project.
+- `revisions`: one uploaded PDF per drawing, numbered sequentially
+  (`revision_number`), each with its own stored file.
 
 ## API
 
 - `GET /health`: service health.
-- `POST /api/v1/drawings`: multipart upload with exactly one file field named
-  `file`. The filename must end in `.pdf`, the PDF header must occur within
-  the first 1024 bytes, and the file must not exceed 25 MiB.
+- `POST /api/v1/projects`: JSON body `{"name": "..."}`, creates a project.
+- `GET /api/v1/projects`: list projects.
+- `POST /api/v1/projects/:project_id/drawings`: JSON body `{"name": "..."}`,
+  creates a drawing under that project.
+- `GET /api/v1/projects/:project_id/drawings`: list drawings in a project.
+- `POST /api/v1/drawings`: multipart upload (field `file`) that auto-creates a
+  drawing, under the `Default` project, with the uploaded file as revision 1.
+  Kept for compatibility with the single-step upload workspace.
+- `POST /api/v1/drawings/:drawing_id/revisions`: multipart upload (field
+  `file`) that adds the next revision to an existing drawing.
+- `GET /api/v1/drawings/:drawing_id/revisions`: list a drawing's revisions in
+  order.
 
-Successful uploads return HTTP 201 with a generated ID, original filename,
-byte count, and `uploaded_unprocessed` status. Files are stored under a
-server-generated UUID filename; the supplied filename is never used as a path.
+Every upload endpoint applies the same checks: the filename must end in
+`.pdf`, the PDF header must occur within the first 1024 bytes, and the file
+must not exceed 25 MiB. Successful uploads return HTTP 201 with the revision's
+ID, drawing ID, revision number, original filename, byte count, and
+`uploaded_unprocessed` status. Files are stored under a server-generated UUID
+filename; the supplied filename is never used as a path.
 
 ## Current limits
 
-This is an intake endpoint, not a PDF parser or drawing comparison engine.
-A PDF header check is only a format sanity check; it does not prove that a PDF
-is valid, safe to render, or free of malicious content. Authentication,
-organization isolation, database records, malware scanning, and PDF
+This is an intake and bookkeeping layer, not a PDF parser or drawing
+comparison engine. A PDF header check is only a format sanity check; it does
+not prove that a PDF is valid, safe to render, or free of malicious content.
+Authentication, organization isolation, malware scanning, and PDF
 normalization are not implemented. Keep this service on a trusted local
 network until those controls exist. Do not upload confidential drawings to
 an exposed instance.

@@ -17,6 +17,7 @@ type Comparison = {
   pageCount: number;
   width: number;
   height: number;
+  oldPreview: string;
   preview: string;
   changedPercent: number;
   regions: CandidateRegion[];
@@ -205,6 +206,7 @@ async function comparePage(
       pageCount,
       width,
       height,
+      oldPreview: oldCanvas.toDataURL("image/png"),
       preview: newCanvas.toDataURL("image/png"),
       changedPercent: (changedPixels / (width * height)) * 100,
       regions,
@@ -226,6 +228,7 @@ export default function RevisionCompare() {
   const [newFile, setNewFile] = useState<File | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [reviewStatuses, setReviewStatuses] = useState<Record<string, "pending" | "confirmed" | "rejected">>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -234,6 +237,7 @@ export default function RevisionCompare() {
     setBusy(true);
     setError("");
     setComparison(null);
+    setReviewStatuses({});
     try {
       const result = await comparePage(oldFile, newFile, pageNumber);
       setComparison(result);
@@ -314,31 +318,44 @@ export default function RevisionCompare() {
             <strong>Page {comparison.pageNumber}</strong>
             <span>{comparison.regions.length} candidate regions</span>
             <span>{comparison.changedPercent.toFixed(2)}% pixels changed</span>
+            <span>
+              {comparison.regions.filter((region) => reviewStatuses[region.id] === "confirmed").length} confirmed ·{" "}
+              {comparison.regions.filter((region) => reviewStatuses[region.id] === "rejected").length} rejected ·{" "}
+              {comparison.regions.filter((region) => !reviewStatuses[region.id] || reviewStatuses[region.id] === "pending").length} pending
+            </span>
           </div>
-          <div
-            className="comparison-image"
-            style={{ aspectRatio: `${comparison.width} / ${comparison.height}` }}
-          >
-            <img src={comparison.preview} alt={`New revision page ${comparison.pageNumber}`} />
-            <svg
-              viewBox={`0 0 ${comparison.width} ${comparison.height}`}
-              role="img"
-              aria-label="Candidate change regions"
-              preserveAspectRatio="none"
-            >
-              {comparison.regions.map((region) => (
-                <g key={region.id}>
-                  <rect
-                    x={region.x}
-                    y={region.y}
-                    width={region.width}
-                    height={region.height}
-                    className="candidate-region"
-                  />
-                  <text x={region.x + 3} y={Math.max(12, region.y + 12)}>{region.id}</text>
-                </g>
-              ))}
-            </svg>
+          <div className="comparison-pair">
+            <div className="comparison-page">
+              <strong>Previous revision · page {comparison.pageNumber}</strong>
+              <div className="comparison-image" style={{ aspectRatio: `${comparison.width} / ${comparison.height}` }}>
+                <img src={comparison.oldPreview} alt={`Previous revision page ${comparison.pageNumber}`} />
+              </div>
+            </div>
+            <div className="comparison-page">
+              <strong>New revision · page {comparison.pageNumber}</strong>
+              <div className="comparison-image" style={{ aspectRatio: `${comparison.width} / ${comparison.height}` }}>
+                <img src={comparison.preview} alt={`New revision page ${comparison.pageNumber}`} />
+                <svg
+                  viewBox={`0 0 ${comparison.width} ${comparison.height}`}
+                  role="img"
+                  aria-label="Candidate change regions"
+                  preserveAspectRatio="none"
+                >
+                  {comparison.regions.map((region) => (
+                    <g key={region.id}>
+                      <rect
+                        x={region.x}
+                        y={region.y}
+                        width={region.width}
+                        height={region.height}
+                        className="candidate-region"
+                      />
+                      <text x={region.x + 3} y={Math.max(12, region.y + 12)}>{region.id}</text>
+                    </g>
+                  ))}
+                </svg>
+              </div>
+            </div>
           </div>
           {comparison.regions.length > 0 ? (
             <ol className="candidate-list">
@@ -348,6 +365,12 @@ export default function RevisionCompare() {
                   <span>
                     x {region.x}, y {region.y}, w {region.width}, h {region.height} px
                   </span>
+                  <div className="candidate-review">
+                    <span>Status: {reviewStatuses[region.id] ?? "pending"}</span>
+                    <button type="button" onClick={() => setReviewStatuses((current) => ({ ...current, [region.id]: "confirmed" }))}>Confirm</button>
+                    <button type="button" onClick={() => setReviewStatuses((current) => ({ ...current, [region.id]: "rejected" }))}>Reject</button>
+                    <button type="button" onClick={() => setReviewStatuses((current) => ({ ...current, [region.id]: "pending" }))}>Reset</button>
+                  </div>
                 </li>
               ))}
             </ol>

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState } from "react";
 
 const PdfPreview = lazy(() => import("./PdfPreview"));
+import RevisionCompare from "./RevisionCompare";
 
 type UploadResult = {
   id: string;
@@ -202,6 +203,8 @@ export default function App() {
           </button>
         </div>
       </section>
+
+      <RevisionCompare />
 
       <footer className="footer">
         <span>PLANDELTA · EARLY ACCESS BUILD</span>

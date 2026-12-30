@@ -23,7 +23,7 @@ pub struct PageMeasurements {
     pub measurements: Vec<PathMeasurement>,
     pub measured_path_count: usize,
     pub unsupported_curve_path_count: usize,
-    pub unsupported_open_area_path_count: usize,
+    pub unsupported_area_path_count: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -58,7 +58,7 @@ pub fn measure(
             scale_uncertainty_percent,
         },
         pages,
-        caveat: "Measurements use extracted PDF path centerlines and explicit user calibration. Curved paths are not measured. Areas are reported only for closed, straight-segment paths. Stroke width, fill rules, clipping, symbols, text, Form XObjects, and drawing semantics are not interpreted. Verify calibration and geometry against the original drawing; these are not certified quantities or BOQ values.",
+        caveat: "Measurements use extracted PDF path centerlines and explicit user calibration. Curved paths are not measured. Areas are reported only for a single closed, straight-segment subpath; compound paths are excluded because hole and fill-rule semantics are not resolved. Stroke width, fill rules, clipping, symbols, text, Form XObjects, and drawing semantics are not interpreted. Verify calibration and geometry against the original drawing; these are not certified quantities or BOQ values.",
     })
 }
 
@@ -116,11 +116,11 @@ fn measure_path(
     let mut has_curve = false;
     let mut all_subpaths_closed = true;
     let mut saw_subpath = false;
+    let mut subpath_count = 0usize;
     let mut vertices: Vec<(f64, f64)> = Vec::new();
 
     let finish_subpath = |vertices: &mut Vec<(f64, f64)>,
                           closed: bool,
-                          length: &mut f64,
                           area: &mut f64,
                           all_closed: &mut bool,
                           saw: &mut bool| {
@@ -140,7 +140,6 @@ fn measure_path(
             *all_closed = false;
         }
         vertices.clear();
-        let _ = length;
     };
 
     let mut subpath_closed = false;
@@ -153,12 +152,12 @@ fn measure_path(
                 finish_subpath(
                     &mut vertices,
                     subpath_closed,
-                    &mut length_points,
                     &mut area_points_squared,
                     &mut all_subpaths_closed,
                     &mut saw_subpath,
                 );
                 vertices.push((*x, *y));
+                subpath_count += 1;
                 current = Some((*x, *y));
                 start = Some((*x, *y));
                 subpath_closed = false;
@@ -187,7 +186,6 @@ fn measure_path(
     finish_subpath(
         &mut vertices,
         subpath_closed,
-        &mut length_points,
         &mut area_points_squared,
         &mut all_subpaths_closed,
         &mut saw_subpath,
@@ -198,7 +196,7 @@ fn measure_path(
     } else {
         Some(length_points * units_per_pdf_point)
     };
-    let area = if has_curve || !saw_subpath || !all_subpaths_closed {
+    let area = if has_curve || !saw_subpath || !all_subpaths_closed || subpath_count != 1 {
         None
     } else {
         Some(area_points_squared * units_per_pdf_point.powi(2))

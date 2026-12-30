@@ -1538,15 +1538,15 @@ fn validate_pdf(filename: &str, bytes: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-async fn authenticate(
-    State(state): State<AppState>,
-    mut request: Request,
-    next: Next,
-) -> Response {
+async fn authenticate(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     if request.uri().path() == "/health" {
         return next.run(request).await;
     }
-    let Some(header) = request.headers().get(AUTHORIZATION).and_then(|value| value.to_str().ok()) else {
+    let Some(header) = request
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+    else {
         return ApiError {
             status: StatusCode::UNAUTHORIZED,
             message: "a valid bearer API key is required".to_owned(),
@@ -1802,8 +1802,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("PlanDelta API listening on {}", listener.local_addr()?);
 
     let state = AppState { upload_dir, db };
-    let app = build_app(state.clone())
-        .layer(middleware::from_fn_with_state(state, authenticate));
+    let app = build_app(state.clone()).layer(middleware::from_fn_with_state(state, authenticate));
     axum::serve(listener, app).await?;
     Ok(())
 }

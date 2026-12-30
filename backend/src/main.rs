@@ -429,14 +429,13 @@ async fn create_project(
     if name.is_empty() {
         return Err(ApiError::bad_request("project name must not be empty"));
     }
-    let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO projects (organization_id, name) VALUES ($1, $2) RETURNING id",
-    )
-    .bind(organization.id)
-    .bind(name)
-    .fetch_one(&state.db)
-    .await
-    .map_err(db_error)?;
+    let (id,): (Uuid,) =
+        sqlx::query_as("INSERT INTO projects (organization_id, name) VALUES ($1, $2) RETURNING id")
+            .bind(organization.id)
+            .bind(name)
+            .fetch_one(&state.db)
+            .await
+            .map_err(db_error)?;
     Ok((
         StatusCode::CREATED,
         Json(ProjectResponse {
@@ -450,13 +449,12 @@ async fn list_projects(
     State(state): State<AppState>,
     Extension(organization): Extension<OrganizationContext>,
 ) -> Result<Json<Vec<ProjectResponse>>, ApiError> {
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT id, name FROM projects WHERE organization_id = $1 ORDER BY name",
-    )
-    .bind(organization.id)
-    .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM projects WHERE organization_id = $1 ORDER BY name")
+            .bind(organization.id)
+            .fetch_all(&state.db)
+            .await
+            .map_err(db_error)?;
     Ok(Json(
         rows.into_iter()
             .map(|(id, name)| ProjectResponse { id, name })
@@ -660,14 +658,13 @@ async fn upload_new_drawing(
     let project_id = get_or_create_default_project(&state.db, organization.id)
         .await
         .map_err(db_error)?;
-    let (drawing_id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id",
-    )
-    .bind(project_id)
-    .bind(&drawing_name)
-    .fetch_one(&state.db)
-    .await
-    .map_err(db_error)?;
+    let (drawing_id,): (Uuid,) =
+        sqlx::query_as("INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id")
+            .bind(project_id)
+            .bind(&drawing_name)
+            .fetch_one(&state.db)
+            .await
+            .map_err(db_error)?;
 
     let revision_id = Uuid::new_v4();
     let storage_path = store_pdf(&state.upload_dir, revision_id, &bytes).await?;
@@ -914,17 +911,16 @@ async fn create_quantity_takeoff(
     )
     .map_err(ApiError::bad_request)?;
 
-    let item_rows: Vec<(Uuid, String, String, String)> =
-        sqlx::query_as(
-            "SELECT i.id, i.code, i.description, i.unit FROM boq_items i
-             JOIN projects p ON p.id = i.project_id
-             WHERE i.project_id = $1 AND p.organization_id = $2",
-        )
-            .bind(project_id)
-            .bind(organization.id)
-            .fetch_all(&state.db)
-            .await
-            .map_err(db_error)?;
+    let item_rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT i.id, i.code, i.description, i.unit FROM boq_items i
+         JOIN projects p ON p.id = i.project_id
+         WHERE i.project_id = $1 AND p.organization_id = $2",
+    )
+    .bind(project_id)
+    .bind(organization.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
     let items: HashMap<Uuid, (String, String, String)> = item_rows
         .into_iter()
         .map(|(id, code, description, unit)| (id, (code, description, unit)))
@@ -1285,18 +1281,17 @@ async fn create_boq_item_rate(
             "rate source must contain 1 to 500 characters",
         ));
     }
-    let item: Option<(String, String)> =
-        sqlx::query_as(
-            "SELECT i.code, i.unit FROM boq_items i
-             JOIN projects p ON p.id = i.project_id
-             WHERE i.id = $1 AND i.project_id = $2 AND p.organization_id = $3",
-        )
-            .bind(boq_item_id)
-            .bind(project_id)
-            .bind(organization.id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(db_error)?;
+    let item: Option<(String, String)> = sqlx::query_as(
+        "SELECT i.code, i.unit FROM boq_items i
+         JOIN projects p ON p.id = i.project_id
+         WHERE i.id = $1 AND i.project_id = $2 AND p.organization_id = $3",
+    )
+    .bind(boq_item_id)
+    .bind(project_id)
+    .bind(organization.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
     let (code, unit) =
         item.ok_or_else(|| ApiError::not_found("BOQ item not found in this project"))?;
     let id = Uuid::new_v4();
@@ -1726,10 +1721,9 @@ async fn inject_test_organization(mut request: Request, next: Next) -> Response 
             Uuid::parse_str("00000000-0000-0000-0000-000000000001")
                 .expect("static test organization UUID is valid")
         });
-    request.extensions_mut().insert(OrganizationContext {
-        id,
-        is_admin: true,
-    });
+    request
+        .extensions_mut()
+        .insert(OrganizationContext { id, is_admin: true });
     next.run(request).await
 }
 
@@ -1973,15 +1967,14 @@ mod tests {
         let state = test_state().await;
         let upload_dir = state.upload_dir.clone();
         let db = state.db.clone();
-        let (project_id,): (Uuid,) =
-            sqlx::query_as(
-                "INSERT INTO projects (organization_id, name) VALUES ($1, $2) RETURNING id",
-            )
-                .bind(Uuid::parse_str("00000000-0000-0000-0000-000000000001").unwrap())
-                .bind(format!("BOQ integration {}", Uuid::new_v4()))
-                .fetch_one(&db)
-                .await
-                .unwrap();
+        let (project_id,): (Uuid,) = sqlx::query_as(
+            "INSERT INTO projects (organization_id, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(Uuid::parse_str("00000000-0000-0000-0000-000000000001").unwrap())
+        .bind(format!("BOQ integration {}", Uuid::new_v4()))
+        .fetch_one(&db)
+        .await
+        .unwrap();
         let (drawing_id,): (Uuid,) =
             sqlx::query_as("INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id")
                 .bind(project_id)
@@ -2142,8 +2135,7 @@ mod tests {
         let default_body = axum::body::to_bytes(default_response.into_body(), 16_384)
             .await
             .unwrap();
-        let default_projects: serde_json::Value =
-            serde_json::from_slice(&default_body).unwrap();
+        let default_projects: serde_json::Value = serde_json::from_slice(&default_body).unwrap();
         assert!(!default_projects
             .as_array()
             .unwrap()
@@ -2165,8 +2157,7 @@ mod tests {
         let tenant_body = axum::body::to_bytes(tenant_response.into_body(), 16_384)
             .await
             .unwrap();
-        let tenant_projects: serde_json::Value =
-            serde_json::from_slice(&tenant_body).unwrap();
+        let tenant_projects: serde_json::Value = serde_json::from_slice(&tenant_body).unwrap();
         assert!(tenant_projects
             .as_array()
             .unwrap()

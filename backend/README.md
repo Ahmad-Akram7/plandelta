@@ -61,6 +61,25 @@ ID, drawing ID, revision number, original filename, byte count, and
 `uploaded_unprocessed` status. Files are stored under a server-generated UUID
 filename; the supplied filename is never used as a path.
 
+## Vector PDF inspection
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/pdf/inspect \\
+  -F 'file=@drawing.pdf'
+```
+
+The inspection endpoint parses PDF page dictionaries and decoded content streams.
+It returns page boxes, rotation, and content-stream operators with their raw
+operands. Path/graphics and text operators are tagged separately. String
+operands are returned as hexadecimal bytes; font decoding and glyph-to-Unicode
+mapping are not performed.
+
+Coordinates and operands remain in PDF user space. Graphics-state matrices are
+preserved as operators but are not applied to transform path coordinates into
+page space. This is extraction groundwork, not yet a geometric diff engine or
+a reliable measurement system. The parser caps inspection at 500 pages and
+100,000 decoded operators per document.
+
 ## Current limits
 
 This is an intake and bookkeeping layer, not a PDF parser or drawing

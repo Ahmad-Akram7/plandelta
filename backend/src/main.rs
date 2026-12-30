@@ -1,3 +1,5 @@
+mod pdf;
+
 use std::{env, path::Path, path::PathBuf};
 
 use axum::{
@@ -122,6 +124,14 @@ fn db_error(error: sqlx::Error) -> ApiError {
     }
     eprintln!("database error: {error}");
     ApiError::internal()
+}
+
+async fn inspect_pdf(
+    multipart: Multipart,
+) -> Result<Json<pdf::PdfDocumentInfo>, ApiError> {
+    let (_filename, bytes) = extract_single_pdf(multipart).await?;
+    let result = pdf::inspect(&bytes).map_err(ApiError::bad_request)?;
+    Ok(Json(result))
 }
 
 async fn health() -> Json<HealthResponse> {
@@ -509,6 +519,7 @@ fn validate_pdf(filename: &str, bytes: &[u8]) -> Result<(), &'static str> {
 fn build_app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/api/v1/pdf/inspect", post(inspect_pdf))
         .route("/api/v1/projects", post(create_project).get(list_projects))
         .route(
             "/api/v1/projects/{project_id}/drawings",

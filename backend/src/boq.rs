@@ -42,7 +42,7 @@ pub struct TakeoffResponse {
     pub units_per_pdf_point: f64,
     pub calibration_unit: String,
     pub scale_uncertainty_percent: f64,
-    pub geometry_coverage: &'static str,
+    pub geometry_coverage: String,
     pub lines: Vec<TakeoffLineResponse>,
     pub caveat: &'static str,
 }

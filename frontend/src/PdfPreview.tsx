@@ -10,18 +10,61 @@ type PdfPreviewProps = {
 
 export default function PdfPreview({ file }: PdfPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [pdfDocument, setPdfDocument] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [pageCount, setPageCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    setPageNumber(1);
+    let cancelled = false;
+    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array() });
+
+    async function loadDocument() {
+      setLoading(true);
+      setError("");
+      setPdfDocument(null);
+      setPageCount(0);
+      setPageNumber(1);
+
+      try {
+        const data = new Uint8Array(await file.arrayBuffer());
+        if (cancelled) return;
+
+        const task = pdfjsLib.getDocument({ data });
+        const document = await task.promise;
+        if (cancelled) {
+          void document.destroy();
+          return;
+        }
+
+        setPdfDocument(document);
+        setPageCount(document.numPages);
+      } catch (loadError) {
+        if (!cancelled) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "This PDF could not be opened.",
+          );
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadDocument();
+
+    return () => {
+      cancelled = true;
+      void loadingTask.destroy();
+      setPdfDocument(null);
+    };
   }, [file]);
 
   useEffect(() => {
+    if (!pdfDocument) return;
+
     let cancelled = false;
-    let loadingTask: pdfjsLib.PDFDocumentLoadingTask | undefined;
     let renderTask: pdfjsLib.RenderTask | undefined;
 
     async function renderPage() {
@@ -29,15 +72,7 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
       setError("");
 
       try {
-        const data = new Uint8Array(await file.arrayBuffer());
-        if (cancelled) return;
-
-        loadingTask = pdfjsLib.getDocument({ data });
-        const document = await loadingTask.promise;
-        if (cancelled) return;
-
-        setPageCount(document.numPages);
-        const page = await document.getPage(Math.min(pageNumber, document.numPages));
+        const page = await pdfDocument.getPage(pageNumber);
         if (cancelled) return;
 
         const baseViewport = page.getViewport({ scale: 1 });
@@ -72,9 +107,8 @@ export default function PdfPreview({ file }: PdfPreviewProps) {
     return () => {
       cancelled = true;
       renderTask?.cancel();
-      void loadingTask?.destroy();
     };
-  }, [file, pageNumber]);
+  }, [pdfDocument, pageNumber]);
 
   return (
     <section className="pdf-preview" aria-label="PDF page preview">

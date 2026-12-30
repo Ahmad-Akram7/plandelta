@@ -46,7 +46,7 @@ async function requestResult<T>(mode: IDBTransactionMode, run: (store: IDBObject
   return new Promise((resolve, reject) => {
     const transaction = database.transaction(STORE_NAME, mode);
     const request = run(transaction.objectStore(STORE_NAME));
-    let result: T;
+    let result!: T;
     request.onsuccess = () => {
       result = request.result;
     };

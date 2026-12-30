@@ -3,8 +3,14 @@ mod measurement;
 mod pdf;
 mod pdf_text;
 mod vector_diff;
+mod boq;
 
-use std::{env, path::Path, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    env,
+    path::Path,
+    path::PathBuf,
+};
 
 use axum::{
     extract::{DefaultBodyLimit, Multipart, Path as AxumPath, State},
@@ -91,6 +97,13 @@ impl ApiError {
         }
     }
 
+    fn conflict(message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::CONFLICT,
+            message: message.into(),
+        }
+    }
+
     fn internal() -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
@@ -123,7 +136,10 @@ impl IntoResponse for ApiError {
 fn db_error(error: sqlx::Error) -> ApiError {
     if let sqlx::Error::Database(ref db_err) = error {
         if db_err.code().as_deref() == Some("23503") {
-            return ApiError::not_found("the referenced project or drawing does not exist");
+            return ApiError::not_found("the referenced project, drawing, revision, or BOQ item does not exist");
+        }
+        if db_err.code().as_deref() == Some("23505") {
+            return ApiError::conflict("a BOQ item with this code already exists in the project");
         }
     }
     eprintln!("database error: {error}");
@@ -674,6 +690,315 @@ async fn list_revisions(
     ))
 }
 
+
+async fn create_boq_item(
+    State(state): State<AppState>,
+    AxumPath(project_id): AxumPath<Uuid>,
+    Json(request): Json<boq::CreateBoqItemRequest>,
+) -> Result<(StatusCode, Json<boq::BoqItemResponse>), ApiError> {
+    let code = request.code.trim();
+    let description = request.description.trim();
+    if code.is_empty() || code.len() > 64 {
+        return Err(ApiError::bad_request("BOQ item code must contain 1 to 64 characters"));
+    }
+    if description.is_empty() || description.len() > 500 {
+        return Err(ApiError::bad_request("BOQ item description must contain 1 to 500 characters"));
+    }
+    if !boq::valid_boq_unit(&request.unit) {
+        return Err(ApiError::bad_request(
+            "BOQ unit must be a supported length (mm, cm, m, in, ft) or area (mm2, cm2, m2, in2, ft2) unit",
+        ));
+    }
+    let (id,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO boq_items (project_id, code, description, unit) VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(project_id)
+    .bind(code)
+    .bind(description)
+    .bind(&request.unit)
+    .fetch_one(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(boq::BoqItemResponse {
+            id,
+            project_id,
+            code: code.to_owned(),
+            description: description.to_owned(),
+            unit: request.unit,
+        }),
+    ))
+}
+
+async fn list_boq_items(
+    State(state): State<AppState>,
+    AxumPath(project_id): AxumPath<Uuid>,
+) -> Result<Json<Vec<boq::BoqItemResponse>>, ApiError> {
+    let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT id, code, description, unit FROM boq_items WHERE project_id = $1 ORDER BY code",
+    )
+    .bind(project_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, code, description, unit)| boq::BoqItemResponse {
+                id,
+                project_id,
+                code,
+                description,
+                unit,
+            })
+            .collect(),
+    ))
+}
+
+async fn create_quantity_takeoff(
+    State(state): State<AppState>,
+    AxumPath((project_id, revision_id)): AxumPath<(Uuid, Uuid)>,
+    Json(request): Json<boq::CreateTakeoffRequest>,
+) -> Result<(StatusCode, Json<boq::TakeoffResponse>), ApiError> {
+    if request.assignments.is_empty() || request.assignments.len() > 10_000 {
+        return Err(ApiError::bad_request("assign between 1 and 10000 measured paths"));
+    }
+
+    let storage_path: Option<(String,)> = sqlx::query_as(
+        "SELECT r.storage_path FROM revisions r JOIN drawings d ON d.id = r.drawing_id
+         WHERE r.id = $1 AND d.project_id = $2",
+    )
+    .bind(revision_id)
+    .bind(project_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let (storage_path,) =
+        storage_path.ok_or_else(|| ApiError::not_found("revision not found in this project"))?;
+    if storage_path != format!("{revision_id}.pdf") {
+        eprintln!("unexpected revision storage path for {revision_id}");
+        return Err(ApiError::internal());
+    }
+    let pdf_path = state.upload_dir.join(&storage_path);
+    let pdf_bytes = tokio::fs::read(pdf_path).await.map_err(|_| ApiError::internal())?;
+    let geometry = geometry::extract(&pdf_bytes).map_err(ApiError::bad_request)?;
+    let measured = measurement::measure(
+        &geometry,
+        request.units_per_pdf_point,
+        &request.unit,
+        request.scale_uncertainty_percent,
+    )
+    .map_err(ApiError::bad_request)?;
+
+    let item_rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT id, code, description, unit FROM boq_items WHERE project_id = $1",
+    )
+    .bind(project_id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
+    let items: HashMap<Uuid, (String, String, String)> = item_rows
+        .into_iter()
+        .map(|(id, code, description, unit)| (id, (code, description, unit)))
+        .collect();
+    let measurements: HashMap<(u32, usize), &measurement::PathMeasurement> = measured
+        .pages
+        .iter()
+        .flat_map(|page| page.measurements.iter().map(move |line| ((page.page_number, line.path_index), line)))
+        .collect();
+
+    let mut seen_paths = HashSet::new();
+    let mut lines = Vec::with_capacity(request.assignments.len());
+    for assignment in &request.assignments {
+        if !seen_paths.insert((assignment.page_number, assignment.path_index)) {
+            return Err(ApiError::bad_request("a path can be assigned to only one BOQ item per takeoff"));
+        }
+        let (code, description, item_unit) = items
+            .get(&assignment.boq_item_id)
+            .ok_or_else(|| ApiError::bad_request("BOQ item does not belong to this project"))?;
+        let path = measurements
+            .get(&(assignment.page_number, assignment.path_index))
+            .ok_or_else(|| ApiError::bad_request("assigned page/path does not exist in the source revision"))?;
+        let (value, uncertainty, source_unit) = match assignment.measurement_kind.as_str() {
+            "length" => (
+                path.length,
+                path.length_uncertainty,
+                measured.calibration.unit.as_str().to_owned(),
+            ),
+            "area" => (
+                path.area,
+                path.area_uncertainty,
+                format!("{}2", measured.calibration.unit),
+            ),
+            _ => return Err(ApiError::bad_request("measurement_kind must be 'length' or 'area'")),
+        };
+        let value = value.ok_or_else(|| ApiError::bad_request("the selected path has no supported value for this measurement kind"))?;
+        let uncertainty = uncertainty.ok_or_else(|| ApiError::bad_request("the selected path has no supported uncertainty value"))?;
+        let quantity = boq::convert_quantity(value, &source_unit, item_unit).map_err(ApiError::bad_request)?;
+        let uncertainty = boq::convert_quantity(uncertainty, &source_unit, item_unit).map_err(ApiError::bad_request)?;
+        lines.push(boq::TakeoffLineResponse {
+            id: Uuid::new_v4(),
+            boq_item_id: assignment.boq_item_id,
+            code: code.clone(),
+            description: description.clone(),
+            page_number: assignment.page_number,
+            path_index: assignment.path_index,
+            measurement_kind: assignment.measurement_kind.clone(),
+            quantity,
+            uncertainty,
+            unit: item_unit.clone(),
+        });
+    }
+
+    let takeoff_id = Uuid::new_v4();
+    let mut tx = state.db.begin().await.map_err(db_error)?;
+    sqlx::query(
+        "INSERT INTO quantity_takeoffs (id, revision_id, units_per_pdf_point, calibration_unit, scale_uncertainty_percent)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(takeoff_id)
+    .bind(revision_id)
+    .bind(measured.calibration.units_per_pdf_point)
+    .bind(&measured.calibration.unit)
+    .bind(measured.calibration.scale_uncertainty_percent)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    for line in &lines {
+        sqlx::query(
+            "INSERT INTO quantity_takeoff_lines
+             (id, takeoff_id, boq_item_id, page_number, path_index, measurement_kind, quantity, uncertainty, unit)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(line.id)
+        .bind(takeoff_id)
+        .bind(line.boq_item_id)
+        .bind(line.page_number as i32)
+        .bind(line.path_index as i32)
+        .bind(&line.measurement_kind)
+        .bind(line.quantity)
+        .bind(line.uncertainty)
+        .bind(&line.unit)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    }
+    tx.commit().await.map_err(db_error)?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(boq::TakeoffResponse {
+            id: takeoff_id,
+            revision_id,
+            units_per_pdf_point: measured.calibration.units_per_pdf_point,
+            calibration_unit: measured.calibration.unit,
+            scale_uncertainty_percent: measured.calibration.scale_uncertainty_percent,
+            geometry_coverage: "partial",
+            lines,
+            caveat: "Only explicitly assigned extracted paths are included. Geometry coverage is partial; Form XObjects, clipping, stroke width, symbols, text, and curved path measurements are not represented. Review every mapping and calibration against the source drawing.",
+        }),
+    ))
+}
+
+async fn load_takeoff_aggregates(
+    db: &PgPool,
+    takeoff_id: Uuid,
+) -> Result<
+    (
+        BTreeMap<Uuid, boq::Aggregate>,
+        HashMap<Uuid, (String, String, String)>,
+    ),
+    sqlx::Error,
+> {
+    let rows: Vec<(Uuid, String, String, String, f64, f64)> = sqlx::query_as(
+        "SELECT l.boq_item_id, i.code, i.description, i.unit,
+                SUM(l.quantity)::DOUBLE PRECISION, SUM(l.uncertainty)::DOUBLE PRECISION
+         FROM quantity_takeoff_lines l JOIN boq_items i ON i.id = l.boq_item_id
+         WHERE l.takeoff_id = $1
+         GROUP BY l.boq_item_id, i.code, i.description, i.unit",
+    )
+    .bind(takeoff_id)
+    .fetch_all(db)
+    .await?;
+    let mut aggregates = BTreeMap::new();
+    let mut metadata = HashMap::new();
+    for (id, code, description, unit, quantity, uncertainty) in rows {
+        aggregates.insert(id, boq::Aggregate { quantity, uncertainty });
+        metadata.insert(id, (code, description, unit));
+    }
+    Ok((aggregates, metadata))
+}
+
+async fn compare_quantity_takeoffs(
+    State(state): State<AppState>,
+    Json(request): Json<boq::QuantityDeltaRequest>,
+) -> Result<Json<boq::QuantityDeltaResponse>, ApiError> {
+    if request.previous_takeoff_id == request.current_takeoff_id {
+        return Err(ApiError::bad_request("previous and current takeoffs must be different"));
+    }
+    let previous: Option<(Uuid, i32)> = sqlx::query_as(
+        "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
+         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+    )
+    .bind(request.previous_takeoff_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let current: Option<(Uuid, i32)> = sqlx::query_as(
+        "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
+         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+    )
+    .bind(request.current_takeoff_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let (previous_drawing, previous_number) =
+        previous.ok_or_else(|| ApiError::not_found("previous takeoff not found"))?;
+    let (current_drawing, current_number) =
+        current.ok_or_else(|| ApiError::not_found("current takeoff not found"))?;
+    if previous_drawing != current_drawing {
+        return Err(ApiError::bad_request("takeoffs must belong to revisions of the same drawing"));
+    }
+    if previous_number >= current_number {
+        return Err(ApiError::bad_request("previous takeoff must reference an earlier drawing revision"));
+    }
+
+    let (previous_values, mut metadata) = load_takeoff_aggregates(&state.db, request.previous_takeoff_id)
+        .await
+        .map_err(db_error)?;
+    let (current_values, current_metadata) = load_takeoff_aggregates(&state.db, request.current_takeoff_id)
+        .await
+        .map_err(db_error)?;
+    metadata.extend(current_metadata);
+    let deltas = boq::delta_rows(previous_values, current_values);
+    let rows = deltas
+        .into_iter()
+        .map(|(id, (previous, current, quantity_delta, delta_uncertainty, status))| {
+            let (code, description, unit) = metadata.get(&id).cloned().unwrap_or_default();
+            boq::QuantityDeltaRow {
+                boq_item_id: id,
+                code,
+                description,
+                unit,
+                previous_quantity: previous.map(|value| value.quantity),
+                previous_uncertainty: previous.map(|value| value.uncertainty),
+                current_quantity: current.map(|value| value.quantity),
+                current_uncertainty: current.map(|value| value.uncertainty),
+                quantity_delta,
+                delta_uncertainty,
+                status,
+            }
+        })
+        .collect();
+
+    Ok(Json(boq::QuantityDeltaResponse {
+        previous_takeoff_id: request.previous_takeoff_id,
+        current_takeoff_id: request.current_takeoff_id,
+        rows,
+        caveat: "Deltas are calculated only where the BOQ item is mapped in both takeoffs. A missing mapping is not treated as zero. Uncertainty is a conservative sum of the two takeoff uncertainties. Results cover only manually assigned supported geometry; they are not certified quantities or engineering approval.",
+    }))
+}
+
 fn validate_pdf(filename: &str, bytes: &[u8]) -> Result<(), &'static str> {
     if !Path::new(filename)
         .extension()
@@ -705,6 +1030,15 @@ fn build_app(state: AppState) -> Router {
         .route("/api/v1/pdf/vector-diff", post(compare_vector_geometry))
         .route("/api/v1/pdf/measurements", post(measure_pdf_geometry))
         .route("/api/v1/projects", post(create_project).get(list_projects))
+        .route(
+            "/api/v1/projects/{project_id}/boq-items",
+            post(create_boq_item).get(list_boq_items),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/revisions/{revision_id}/takeoffs",
+            post(create_quantity_takeoff),
+        )
+        .route("/api/v1/quantity-delta", post(compare_quantity_takeoffs))
         .route(
             "/api/v1/projects/{project_id}/drawings",
             post(create_drawing).get(list_drawings),

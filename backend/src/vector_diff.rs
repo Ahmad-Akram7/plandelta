@@ -104,7 +104,10 @@ fn compare_page(
 ) -> Result<VectorPageComparison, String> {
     let mut unmatched: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (index, path) in previous.paths.iter().enumerate() {
-        unmatched.entry(path_signature(path)?).or_default().push(index);
+        unmatched
+            .entry(path_signature(path)?)
+            .or_default()
+            .push(index);
     }
 
     let mut added_paths = Vec::new();
@@ -218,7 +221,10 @@ mod tests {
         VectorPath {
             segments: vec![
                 PathSegment::MoveTo { x, y: 10.0 },
-                PathSegment::LineTo { x: x + 20.0, y: 10.0 },
+                PathSegment::LineTo {
+                    x: x + 20.0,
+                    y: 10.0,
+                },
             ],
             paint_operator: paint_operator.to_owned(),
         }

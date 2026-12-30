@@ -124,31 +124,12 @@ mod tests {
         bytes
     }
 
-    fn text_operations() -> Vec<Operation> {
-        vec![
-            Operation::new("BT", vec![]),
-            Operation::new("Tf", vec!["F1".into(), 12.into()]),
-            Operation::new("Td", vec![10.into(), 30.into()]),
-            Operation::new("Tj", vec![Object::string_literal("Page text")]),
-            Operation::new("ET", vec![]),
-        ]
-    }
-
-    #[test]
-    fn extracts_text_using_inherited_page_resources() {
+    fn pdf_with_inherited_fonts(operations: Vec<Operation>, fonts: lopdf::Dictionary) -> Vec<u8> {
         let mut document = Document::with_version("1.7");
         let pages_id = document.new_object_id();
-        let font_id = document.add_object(dictionary! {
-            "Type" => "Font",
-            "Subtype" => "Type1",
-            "BaseFont" => "Helvetica",
-        });
-        let resources = dictionary! {
-            "Font" => dictionary! { "F1" => font_id },
-        };
         let content_id = document.add_object(Stream::new(
             dictionary! {},
-            Content { operations: text_operations() }.encode().unwrap(),
+            Content { operations }.encode().unwrap(),
         ));
         let page_id = document.add_object(dictionary! {
             "Type" => "Page",
@@ -162,7 +143,7 @@ mod tests {
                 "Type" => "Pages",
                 "Kids" => vec![page_id.into()],
                 "Count" => 1,
-                "Resources" => resources,
+                "Resources" => dictionary! { "Font" => fonts },
             }),
         );
         let catalog_id = document.add_object(dictionary! {
@@ -172,8 +153,32 @@ mod tests {
         document.trailer.set("Root", catalog_id);
         let mut bytes = Vec::new();
         document.save_to(&mut bytes).unwrap();
+        bytes
+    }
 
-        let result = extract(&bytes).unwrap();
+    fn text_operations() -> Vec<Operation> {
+        vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("Td", vec![10.into(), 30.into()]),
+            Operation::new("Tj", vec![Object::string_literal("Page text")]),
+            Operation::new("ET", vec![]),
+        ]
+    }
+
+    #[test]
+    fn extracts_text_using_inherited_page_resources() {
+        let mut document = Document::with_version("1.7");
+        let font_id = document.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let result = extract(&pdf_with_inherited_fonts(
+            text_operations(),
+            dictionary! { "F1" => font_id },
+        ))
+        .unwrap();
         assert_eq!(result.pages[0].status, "decoded");
         assert!(result.pages[0].chunks.iter().any(|chunk| {
             chunk
@@ -181,6 +186,61 @@ mod tests {
                 .as_deref()
                 .is_some_and(|text| text.contains("Page text"))
         }));
+    }
+
+    #[test]
+    fn reports_undecodable_font_resources() {
+        let mut document = Document::with_version("1.7");
+        let bad_font_id = document.add_object(dictionary! { "Type" => "NotFont" });
+        let operations = vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["Fbad".into(), 12.into()]),
+            Operation::new("Tj", vec![Object::string_literal("unavailable")]),
+            Operation::new("ET", vec![]),
+        ];
+        let result = extract(&pdf_with_inherited_fonts(
+            operations,
+            dictionary! { "Fbad" => bad_font_id },
+        ))
+        .unwrap();
+        assert_eq!(result.pages[0].status, "undecodable");
+        assert!(result.pages[0]
+            .chunks
+            .iter()
+            .any(|chunk| chunk.status == "undecodable" && chunk.text.is_none()));
+    }
+
+    #[test]
+    fn reports_partial_text_when_a_font_cannot_be_decoded() {
+        let mut document = Document::with_version("1.7");
+        let good_font_id = document.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let bad_font_id = document.add_object(dictionary! { "Type" => "NotFont" });
+        let operations = vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), 12.into()]),
+            Operation::new("Tj", vec![Object::string_literal("decoded")]),
+            Operation::new("Tf", vec!["Fbad".into(), 12.into()]),
+            Operation::new("Tj", vec![Object::string_literal("unavailable")]),
+            Operation::new("ET", vec![]),
+        ];
+        let result = extract(&pdf_with_inherited_fonts(
+            operations,
+            dictionary! { "F1" => good_font_id, "Fbad" => bad_font_id },
+        ))
+        .unwrap();
+        assert_eq!(result.pages[0].status, "partial");
+        assert!(result.pages[0]
+            .chunks
+            .iter()
+            .any(|chunk| chunk.status == "decoded" && chunk.text.is_some()));
+        assert!(result.pages[0]
+            .chunks
+            .iter()
+            .any(|chunk| chunk.status == "undecodable" && chunk.text.is_none()));
     }
 
     #[test]

@@ -68,7 +68,8 @@ pub fn inspect(bytes: &[u8]) -> Result<PdfDocumentInfo, String> {
             .get_dictionary(page_id)
             .map_err(|_| "PDF page dictionary is invalid".to_owned())?;
         let media_box = page_box(&document, page_id, b"MediaBox")?;
-        let crop_box = page_box(&document, page_id, b"CropBox").or_else(|_| Ok::<[f64; 4], String>(media_box))?;
+        let crop_box = page_box(&document, page_id, b"CropBox")
+            .or_else(|_| Ok::<[f64; 4], String>(media_box))?;
         let rotation_degrees = inherited_page_value(&document, page_id, b"Rotate")
             .ok()
             .and_then(|value| object_number(&value))

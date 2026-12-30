@@ -1,4 +1,5 @@
 mod boq;
+mod costs;
 mod geometry;
 mod measurement;
 mod pdf;
@@ -1130,6 +1131,243 @@ async fn compare_quantity_takeoffs(
     }))
 }
 
+async fn create_boq_item_rate(
+    State(state): State<AppState>,
+    AxumPath((project_id, boq_item_id)): AxumPath<(Uuid, Uuid)>,
+    Json(request): Json<costs::CreateRateRequest>,
+) -> Result<(StatusCode, Json<costs::RateResponse>), ApiError> {
+    let currency = request.currency.trim();
+    let source = request.source.trim();
+    if !costs::valid_currency(currency) {
+        return Err(ApiError::bad_request(
+            "currency must be a three-letter uppercase ISO-style code",
+        ));
+    }
+    if request.rate_minor_units < 0 {
+        return Err(ApiError::bad_request(
+            "rate_minor_units must not be negative",
+        ));
+    }
+    if !costs::valid_date_shape(&request.effective_from) {
+        return Err(ApiError::bad_request("effective_from must use YYYY-MM-DD"));
+    }
+    if source.is_empty() || source.len() > 500 {
+        return Err(ApiError::bad_request(
+            "rate source must contain 1 to 500 characters",
+        ));
+    }
+    let item: Option<(String, String)> =
+        sqlx::query_as("SELECT code, unit FROM boq_items WHERE id = $1 AND project_id = $2")
+            .bind(boq_item_id)
+            .bind(project_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(db_error)?;
+    let (code, unit) =
+        item.ok_or_else(|| ApiError::not_found("BOQ item not found in this project"))?;
+    let id = Uuid::new_v4();
+    let inserted: Result<(), sqlx::Error> = sqlx::query(
+        "INSERT INTO boq_item_rates (id, boq_item_id, currency, rate_minor_units, effective_from, source)
+         VALUES ($1, $2, $3, $4, $5::date, $6)",
+    )
+    .bind(id)
+    .bind(boq_item_id)
+    .bind(currency)
+    .bind(request.rate_minor_units)
+    .bind(&request.effective_from)
+    .bind(source)
+    .execute(&state.db)
+    .await
+    .map(|_| ());
+    inserted.map_err(|error| {
+        if let sqlx::Error::Database(ref db_error) = error {
+            if db_error.code().as_deref() == Some("23505") {
+                return ApiError::conflict(
+                    "a rate already exists for this item, currency, and effective date",
+                );
+            }
+            if db_error.code().as_deref() == Some("22007")
+                || db_error.code().as_deref() == Some("22008")
+            {
+                return ApiError::bad_request("effective_from is not a valid calendar date");
+            }
+        }
+        db_error(error)
+    })?;
+    Ok((
+        StatusCode::CREATED,
+        Json(costs::RateResponse {
+            id,
+            boq_item_id,
+            code,
+            unit,
+            currency: currency.to_owned(),
+            rate_minor_units: request.rate_minor_units,
+            effective_from: request.effective_from,
+            source: source.to_owned(),
+        }),
+    ))
+}
+
+async fn calculate_cost_impact(
+    State(state): State<AppState>,
+    Json(request): Json<costs::CostImpactRequest>,
+) -> Result<Json<costs::CostImpactResponse>, ApiError> {
+    if request.previous_takeoff_id == request.current_takeoff_id {
+        return Err(ApiError::bad_request(
+            "previous and current takeoffs must be different",
+        ));
+    }
+    if !costs::valid_currency(&request.currency) {
+        return Err(ApiError::bad_request(
+            "currency must be a three-letter uppercase ISO-style code",
+        ));
+    }
+    if !costs::valid_date_shape(&request.as_of_date) {
+        return Err(ApiError::bad_request("as_of_date must use YYYY-MM-DD"));
+    }
+    let valid_date: Result<(), sqlx::Error> = sqlx::query("SELECT $1::date")
+        .bind(&request.as_of_date)
+        .execute(&state.db)
+        .await
+        .map(|_| ());
+    valid_date.map_err(|error| {
+        if let sqlx::Error::Database(ref db_error) = error {
+            if db_error.code().as_deref() == Some("22007")
+                || db_error.code().as_deref() == Some("22008")
+            {
+                return ApiError::bad_request("as_of_date is not a valid calendar date");
+            }
+        }
+        db_error(error)
+    })?;
+    let previous: Option<(Uuid, i32)> = sqlx::query_as(
+        "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
+         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+    )
+    .bind(request.previous_takeoff_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let current: Option<(Uuid, i32)> = sqlx::query_as(
+        "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
+         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+    )
+    .bind(request.current_takeoff_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let (previous_drawing, previous_number) =
+        previous.ok_or_else(|| ApiError::not_found("previous takeoff not found"))?;
+    let (current_drawing, current_number) =
+        current.ok_or_else(|| ApiError::not_found("current takeoff not found"))?;
+    if previous_drawing != current_drawing {
+        return Err(ApiError::bad_request(
+            "takeoffs must belong to revisions of the same drawing",
+        ));
+    }
+    if previous_number >= current_number {
+        return Err(ApiError::bad_request(
+            "previous takeoff must reference an earlier drawing revision",
+        ));
+    }
+
+    let (previous_values, mut metadata) =
+        load_takeoff_aggregates(&state.db, request.previous_takeoff_id).await?;
+    let (current_values, current_metadata) =
+        load_takeoff_aggregates(&state.db, request.current_takeoff_id).await?;
+    metadata.extend(current_metadata);
+    let deltas =
+        boq::delta_rows(previous_values, current_values).map_err(|_| ApiError::internal())?;
+    let mut rows = Vec::with_capacity(deltas.len());
+    for (id, (_previous, _current, quantity_delta, quantity_uncertainty, quantity_status)) in deltas
+    {
+        let (code, description, unit) = metadata.get(&id).cloned().unwrap_or_default();
+        if quantity_status != "comparable" {
+            rows.push(costs::CostImpactRow {
+                boq_item_id: id,
+                code,
+                description,
+                unit,
+                quantity_delta,
+                quantity_uncertainty,
+                rate_minor_units: None,
+                rate_effective_from: None,
+                rate_source: None,
+                cost_delta_minor_units: None,
+                cost_uncertainty_minor_units: None,
+                status: quantity_status,
+            });
+            continue;
+        }
+        let rate: Option<(i64, String, String)> = sqlx::query_as(
+            "SELECT rate_minor_units, effective_from::text, source FROM boq_item_rates
+             WHERE boq_item_id = $1 AND currency = $2 AND effective_from <= $3::date
+             ORDER BY effective_from DESC LIMIT 1",
+        )
+        .bind(id)
+        .bind(&request.currency)
+        .bind(&request.as_of_date)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(|error| {
+            if let sqlx::Error::Database(ref db_error) = error {
+                if db_error.code().as_deref() == Some("22007")
+                    || db_error.code().as_deref() == Some("22008")
+                {
+                    return ApiError::bad_request("as_of_date is not a valid calendar date");
+                }
+            }
+            db_error(error)
+        })?;
+        let Some((rate_minor_units, rate_effective_from, rate_source)) = rate else {
+            rows.push(costs::CostImpactRow {
+                boq_item_id: id,
+                code,
+                description,
+                unit,
+                quantity_delta,
+                quantity_uncertainty,
+                rate_minor_units: None,
+                rate_effective_from: None,
+                rate_source: None,
+                cost_delta_minor_units: None,
+                cost_uncertainty_minor_units: None,
+                status: "missing_rate",
+            });
+            continue;
+        };
+        let (cost, uncertainty) = costs::calculate_cost(
+            quantity_delta.ok_or_else(ApiError::internal)?,
+            quantity_uncertainty.ok_or_else(ApiError::internal)?,
+            rate_minor_units,
+        )
+        .map_err(|_| ApiError::internal())?;
+        rows.push(costs::CostImpactRow {
+            boq_item_id: id,
+            code,
+            description,
+            unit,
+            quantity_delta,
+            quantity_uncertainty,
+            rate_minor_units: Some(rate_minor_units),
+            rate_effective_from: Some(rate_effective_from),
+            rate_source: Some(rate_source),
+            cost_delta_minor_units: Some(cost),
+            cost_uncertainty_minor_units: Some(uncertainty),
+            status: "estimated",
+        });
+    }
+    Ok(Json(costs::CostImpactResponse {
+        previous_takeoff_id: request.previous_takeoff_id,
+        current_takeoff_id: request.current_takeoff_id,
+        currency: request.currency,
+        as_of_date: request.as_of_date,
+        rows,
+        caveat: "Cost impacts use only explicit BOQ rates effective on or before the requested date. Values are estimated in minor currency units, not a certified valuation, invoice, financial loss, or payment entitlement. Quantity uncertainty is propagated linearly; rate uncertainty, taxes, escalation, waste, and commercial terms are not included.",
+    }))
+}
+
 fn validate_pdf(filename: &str, bytes: &[u8]) -> Result<(), &'static str> {
     if !Path::new(filename)
         .extension()
@@ -1171,6 +1409,11 @@ fn build_app(state: AppState) -> Router {
         )
         .route("/api/v1/takeoffs/{takeoff_id}", get(get_quantity_takeoff))
         .route("/api/v1/quantity-delta", post(compare_quantity_takeoffs))
+        .route(
+            "/api/v1/projects/{project_id}/boq-items/{boq_item_id}/rates",
+            post(create_boq_item_rate),
+        )
+        .route("/api/v1/cost-impact", post(calculate_cost_impact))
         .route(
             "/api/v1/projects/{project_id}/drawings",
             post(create_drawing).get(list_drawings),

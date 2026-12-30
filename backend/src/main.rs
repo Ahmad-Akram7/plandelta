@@ -1152,6 +1152,73 @@ mod tests {
             .unwrap()
     }
 
+    fn line_pdf(length: i64) -> Vec<u8> {
+        use lopdf::{content::{Content, Operation}, dictionary, Document, Object, Stream};
+
+        let mut document = Document::with_version("1.7");
+        let pages_id = document.new_object_id();
+        let content_id = document.add_object(Stream::new(
+            dictionary! {},
+            Content {
+                operations: vec![
+                    Operation::new("m", vec![0.into(), 10.into()]),
+                    Operation::new("l", vec![length.into(), 10.into()]),
+                    Operation::new("S", vec![]),
+                ],
+            }
+            .encode()
+            .unwrap(),
+        ));
+        let page_id = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 100.into()],
+            "Contents" => content_id,
+        });
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let root_id = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        document.trailer.set("Root", root_id);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    async fn add_test_revision(state: &AppState, drawing_id: Uuid, length: i64) -> Uuid {
+        let id = Uuid::new_v4();
+        let bytes = line_pdf(length);
+        let storage_path = store_pdf(&state.upload_dir, id, &bytes).await.unwrap();
+        insert_revision(
+            &state.db,
+            id,
+            drawing_id,
+            "takeoff.pdf",
+            &storage_path,
+            bytes.len() as i64,
+        )
+        .await
+        .unwrap();
+        id
+    }
+
+    fn json_request(uri: &str, payload: serde_json::Value) -> axum::http::Request<axum::body::Body> {
+        axum::http::Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(payload.to_string()))
+            .unwrap()
+    }
+
     /// Tests that touch the database read DATABASE_URL (falling back to the same
     /// default the binary uses) and run migrations against it, same as `main`.
     /// Requires a reachable, disposable Postgres instance.
@@ -1164,6 +1231,117 @@ mod tests {
             .await
             .expect("DATABASE_URL must point at a reachable Postgres instance for tests");
         AppState { upload_dir, db }
+    }
+
+    #[tokio::test]
+    async fn boq_takeoffs_persist_and_compare_only_explicitly_mapped_quantities() {
+        use tower::ServiceExt;
+
+        let state = test_state().await;
+        let upload_dir = state.upload_dir.clone();
+        let db = state.db.clone();
+        let (project_id,): (Uuid,) = sqlx::query_as(
+            "INSERT INTO projects (name) VALUES ($1) RETURNING id",
+        )
+        .bind(format!("BOQ integration {}", Uuid::new_v4()))
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let (drawing_id,): (Uuid,) = sqlx::query_as(
+            "INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(project_id)
+        .bind("Takeoff integration")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let revision_one = add_test_revision(&state, drawing_id, 10).await;
+        let revision_two = add_test_revision(&state, drawing_id, 15).await;
+        let app = build_app(state.clone());
+
+        let response = app
+            .clone()
+            .oneshot(json_request(
+                &format!("/api/v1/projects/{project_id}/boq-items"),
+                serde_json::json!({
+                    "code": "WALL-01",
+                    "description": "Measured wall line",
+                    "unit": "m"
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let item: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let item_id = item["id"].as_str().unwrap();
+
+        let make_takeoff = |revision_id: Uuid| {
+            json_request(
+                &format!("/api/v1/projects/{project_id}/revisions/{revision_id}/takeoffs"),
+                serde_json::json!({
+                    "units_per_pdf_point": 1.0,
+                    "unit": "m",
+                    "scale_uncertainty_percent": 1.0,
+                    "assignments": [{
+                        "page_number": 1,
+                        "path_index": 0,
+                        "boq_item_id": item_id,
+                        "measurement_kind": "length"
+                    }]
+                }),
+            )
+        };
+        let response = app
+            .clone()
+            .oneshot(make_takeoff(revision_one))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let first: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(first["lines"][0]["quantity"], 10.0);
+
+        let response = app
+            .clone()
+            .oneshot(make_takeoff(revision_two))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let second: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(second["lines"][0]["quantity"], 15.0);
+
+        let response = app
+            .oneshot(json_request(
+                "/api/v1/quantity-delta",
+                serde_json::json!({
+                    "previous_takeoff_id": first["id"],
+                    "current_takeoff_id": second["id"]
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let delta: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(delta["rows"][0]["quantity_delta"], 5.0);
+        assert_eq!(delta["rows"][0]["status"], "comparable");
+
+        sqlx::query("DELETE FROM projects WHERE id = $1")
+            .bind(project_id)
+            .execute(&db)
+            .await
+            .unwrap();
+        tokio::fs::remove_dir_all(upload_dir).await.unwrap();
     }
 
     #[tokio::test]

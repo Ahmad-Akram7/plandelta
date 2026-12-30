@@ -921,7 +921,7 @@ async fn create_quantity_takeoff(
             units_per_pdf_point: measured.calibration.units_per_pdf_point,
             calibration_unit: measured.calibration.unit,
             scale_uncertainty_percent: measured.calibration.scale_uncertainty_percent,
-            geometry_coverage: "partial",
+            geometry_coverage: "partial".to_owned(),
             lines,
             caveat: "Only explicitly assigned extracted paths are included. Geometry coverage is partial; Form XObjects, clipping, stroke width, symbols, text, and curved path measurements are not represented. Review every mapping and calibration against the source drawing.",
         }),
@@ -932,7 +932,7 @@ async fn get_quantity_takeoff(
     State(state): State<AppState>,
     AxumPath(takeoff_id): AxumPath<Uuid>,
 ) -> Result<Json<boq::TakeoffResponse>, ApiError> {
-    let header: Option<(Uuid, f64, String, f64, &'static str)> = sqlx::query_as(
+    let header: Option<(Uuid, f64, String, f64, String)> = sqlx::query_as(
         "SELECT revision_id, units_per_pdf_point, calibration_unit, scale_uncertainty_percent, geometry_coverage
          FROM quantity_takeoffs WHERE id = $1",
     )

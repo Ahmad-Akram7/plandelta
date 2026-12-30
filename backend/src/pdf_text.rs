@@ -1,5 +1,6 @@
 use lopdf::Document;
 use serde::Serialize;
+
 const MAX_PAGES: usize = 500;
 const MAX_OPERATIONS: usize = 100_000;
 
@@ -119,8 +120,8 @@ pub fn extract(bytes: &[u8]) -> Result<PdfTextDocument, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-       use lopdf::content::{Content, Operation};
-       use lopdf::{dictionary, Object, Stream};
+    use lopdf::content::{Content, Operation};
+    use lopdf::{dictionary, Object, Stream};
 
     fn one_page_pdf(operations: Vec<Operation>) -> Vec<u8> {
         let mut document = Document::with_version("1.7");

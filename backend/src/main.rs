@@ -139,7 +139,7 @@ fn db_error(error: sqlx::Error) -> ApiError {
             return ApiError::not_found("the referenced project, drawing, revision, or BOQ item does not exist");
         }
         if db_err.code().as_deref() == Some("23505") {
-            return ApiError::conflict("a BOQ item with this code already exists in the project");
+            return ApiError::conflict("a record with the same unique key already exists");
         }
     }
     eprintln!("database error: {error}");
@@ -908,7 +908,7 @@ async fn load_takeoff_aggregates(
         BTreeMap<Uuid, boq::Aggregate>,
         HashMap<Uuid, (String, String, String)>,
     ),
-    sqlx::Error,
+    ApiError,
 > {
     let rows: Vec<(Uuid, String, String, String, f64, f64)> = sqlx::query_as(
         "SELECT l.boq_item_id, i.code, i.description, i.unit,
@@ -919,10 +919,14 @@ async fn load_takeoff_aggregates(
     )
     .bind(takeoff_id)
     .fetch_all(db)
-    .await?;
+    .await
+    .map_err(db_error)?;
     let mut aggregates = BTreeMap::new();
     let mut metadata = HashMap::new();
     for (id, code, description, unit, quantity, uncertainty) in rows {
+        if !quantity.is_finite() || quantity < 0.0 || !uncertainty.is_finite() || uncertainty < 0.0 {
+            return Err(ApiError::internal());
+        }
         aggregates.insert(id, boq::Aggregate { quantity, uncertainty });
         metadata.insert(id, (code, description, unit));
     }
@@ -964,13 +968,11 @@ async fn compare_quantity_takeoffs(
     }
 
     let (previous_values, mut metadata) = load_takeoff_aggregates(&state.db, request.previous_takeoff_id)
-        .await
-        .map_err(db_error)?;
+        .await?;
     let (current_values, current_metadata) = load_takeoff_aggregates(&state.db, request.current_takeoff_id)
-        .await
-        .map_err(db_error)?;
+        .await?;
     metadata.extend(current_metadata);
-    let deltas = boq::delta_rows(previous_values, current_values);
+    let deltas = boq::delta_rows(previous_values, current_values).map_err(|_| ApiError::internal())?;
     let rows = deltas
         .into_iter()
         .map(|(id, (previous, current, quantity_delta, delta_uncertainty, status))| {

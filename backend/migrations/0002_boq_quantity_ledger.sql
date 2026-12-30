@@ -25,7 +25,7 @@ CREATE INDEX quantity_takeoffs_revision_id_idx ON quantity_takeoffs(revision_id)
 CREATE TABLE quantity_takeoff_lines (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     takeoff_id UUID NOT NULL REFERENCES quantity_takeoffs(id) ON DELETE CASCADE,
-    boq_item_id UUID NOT NULL REFERENCES boq_items(id),
+    boq_item_id UUID NOT NULL REFERENCES boq_items(id) ON DELETE CASCADE,
     page_number INT NOT NULL CHECK (page_number > 0),
     path_index INT NOT NULL CHECK (path_index >= 0),
     measurement_kind TEXT NOT NULL CHECK (measurement_kind IN ('length', 'area')),

@@ -2,6 +2,7 @@ import { lazy, Suspense, useRef, useState } from "react";
 
 const PdfPreview = lazy(() => import("./PdfPreview"));
 import RevisionCompare from "./RevisionCompare";
+import BoqWorkspace from "./BoqWorkspace";
 
 type UploadResult = {
   id: string;
@@ -205,6 +206,7 @@ export default function App() {
       </section>
 
       <RevisionCompare />
+      <BoqWorkspace />
 
       <footer className="footer">
         <span>PLANDELTA · EARLY ACCESS BUILD</span>

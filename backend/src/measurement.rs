@@ -154,7 +154,7 @@ fn measure_page(
         page_number: page.page_number,
         measured_path_count: measurements.iter().filter(|m| m.length.is_some()).count(),
         unsupported_curve_path_count: measurements.iter().filter(|m| m.length.is_none()).count(),
-        unsupported_open_area_path_count: measurements
+        unsupported_area_path_count: measurements
             .iter()
             .filter(|m| m.length.is_some() && m.area.is_none())
             .count(),

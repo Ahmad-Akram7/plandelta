@@ -14,7 +14,7 @@ type ApiError = {
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const API_BASE_URL = import.meta.env.DEV
   ? ""
-  : (import.meta.env.VITE_API_BASE_URL?.replace(/\\/$/, "") ?? "");
+  : (import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ?? "");
 const API_AVAILABLE = import.meta.env.DEV || Boolean(API_BASE_URL);
 
 function formatBytes(bytes: number): string {

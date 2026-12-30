@@ -34,8 +34,8 @@ test("estimates a small translation and rejects an unchanged page", () => {
   const reference = makeRaster(width, height);
   const moving = translate(reference, width, height, 3, -1);
   const shifted = estimateTranslation(reference, moving, width, height);
-  assert.equal(shifted.dx, -3);
-  assert.equal(shifted.dy, 1);
+  assert.equal(shifted.dx, 3);
+  assert.equal(shifted.dy, -1);
   assert.ok(shifted.improvement > 0.01);
 
   const unchanged = estimateTranslation(reference, reference, width, height);

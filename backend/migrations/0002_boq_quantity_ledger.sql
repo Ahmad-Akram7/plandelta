@@ -15,7 +15,7 @@ CREATE TABLE quantity_takeoffs (
     revision_id UUID NOT NULL REFERENCES revisions(id) ON DELETE CASCADE,
     units_per_pdf_point DOUBLE PRECISION NOT NULL CHECK (units_per_pdf_point > 0 AND units_per_pdf_point < 'Infinity'::DOUBLE PRECISION),
     calibration_unit TEXT NOT NULL CHECK (calibration_unit IN ('mm', 'cm', 'm', 'in', 'ft')),
-    scale_uncertainty_percent DOUBLE PRECISION NOT NULL CHECK (scale_uncertainty_percent BETWEEN 0 AND 100 AND scale_uncertainty_percent <= 100),
+    scale_uncertainty_percent DOUBLE PRECISION NOT NULL CHECK (scale_uncertainty_percent BETWEEN 0 AND 100),
     geometry_coverage TEXT NOT NULL DEFAULT 'partial' CHECK (geometry_coverage = 'partial'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

@@ -118,3 +118,17 @@ Calculate a revision cost impact with `POST /api/v1/cost-impact`, supplying prev
 ### API access
 
 The backend requires a bearer API key for all API routes except the health check. Set `PLANDELTA_BOOTSTRAP_API_KEY` as a deployment secret (32–256 characters) before startup. Keys are stored as SHA-256 hashes, can be revoked, and are returned only once when created. The current authentication phase provides an organization context but does not yet enforce project-level tenant isolation; this is not yet a multi-tenant production deployment.
+
+
+### Organizations and tenant boundaries
+
+The API uses organization-bound bearer API keys. The initial administrator key is supplied through the `PLANDELTA_BOOTSTRAP_API_KEY` deployment secret. The bootstrap administrator can provision organizations; each new organization receives a one-time API key. Projects and their drawing revisions, BOQ items, takeoffs, rates, and cost-impact queries are scoped to the authenticated organization. The browser workspace accepts the organization key in its header field. Use HTTPS and a secret manager for all production keys.
+
+Authentication is API-key based, not user login or SSO. Fine-grained roles, project-level permissions, rate limiting, and tamper-evident audit logging remain future work.
+
+
+### Multi-tenant access
+
+Organizations are provisioned by the bootstrap administrator API key. Each organization receives a separate API key, and project/drawing/revision/BOQ/takeoff/rate/cost-impact queries are filtered through the authenticated organization. Existing project records are migrated into the initial default organization. The browser accepts the bearer key in the header and keeps it in page memory only.
+
+The bootstrap key must be supplied as the `PLANDELTA_BOOTSTRAP_API_KEY` deployment secret. Authentication uses API keys, not end-user accounts or SSO. HTTPS, secret management, and operational controls are required in production.

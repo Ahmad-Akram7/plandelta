@@ -40,6 +40,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [result, setResult] = useState<UploadResult | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [apiKey, setApiKey] = useState("");
 
   function selectFile(nextFile: File | undefined) {
     setError("");
@@ -79,6 +80,7 @@ export default function App() {
     try {
       const response = await fetch(`${API_BASE_URL}/api/v1/drawings`, {
         method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}` },
         body: form,
       });
       const payload = (await response.json().catch(() => ({}))) as UploadResult | ApiError;
@@ -108,7 +110,18 @@ export default function App() {
           <span className="brand-mark">P</span>
           <span>PlanDelta</span>
         </a>
-        <div className="topbar-meta">PDF intake · early build</div>
+        <div className="topbar-meta">
+          <label className="api-key-label" htmlFor="api-key">API key</label>
+          <input
+            id="api-key"
+            className="api-key-input"
+            type="password"
+            autoComplete="off"
+            placeholder="Paste organization API key"
+            value={apiKey}
+            onChange={(event) => setApiKey(event.target.value)}
+          />
+        </div>
       </header>
 
       <section className="hero">
@@ -197,16 +210,16 @@ export default function App() {
             className="primary-button"
             type="button"
             onClick={uploadDrawing}
-            disabled={!file || uploading || !API_AVAILABLE}
+            disabled={!file || uploading || !API_AVAILABLE || !apiKey.trim()}
           >
-            {uploading ? "Uploading…" : API_AVAILABLE ? "Upload drawing" : "Upload unavailable"}
+            {uploading ? "Uploading…" : !API_AVAILABLE ? "Upload unavailable" : !apiKey.trim() ? "Enter API key" : "Upload drawing"}
             {!uploading && <span aria-hidden="true">↗</span>}
           </button>
         </div>
       </section>
 
       <RevisionCompare />
-      <BoqWorkspace />
+      <BoqWorkspace apiKey={apiKey} />
 
       <footer className="footer">
         <span>PLANDELTA · EARLY ACCESS BUILD</span>

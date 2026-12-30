@@ -257,3 +257,30 @@ curl -X DELETE http://127.0.0.1:3000/api/v1/api-keys/API_KEY_UUID \
 ```
 
 Keys are organization-bound and revocable. This phase adds authentication context, but project-level tenant scoping is a separate follow-on change; do not expose this intermediate build as a multi-tenant production service. There is no user/password login, SSO, role hierarchy, rate limiting, or automated key rotation yet.
+
+
+## Organization provisioning and tenant isolation
+
+The bootstrap API key is an administrator key for the initial organization. Use it to create an organization and its first non-administrator key:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/organizations \
+  -H "Authorization: Bearer $PLANDELTA_BOOTSTRAP_API_KEY" \
+  -H 'content-type: application/json' \
+  -d '{"name":"Example Engineering"}'
+```
+
+The response includes the new organization's API key once. Save it securely. Organization API keys can create and revoke additional keys for their own organization; only the bootstrap administrator key can provision organizations.
+
+Projects are assigned to an organization. Drawing, revision, BOQ, takeoff, rate, and cost-impact operations are scoped through the authenticated organization. Cross-organization IDs return not-found responses. The original project rows are assigned to the initial default organization by migration. The browser workspace accepts an API key in its header field and sends it only in bearer authorization headers; the key is held in memory for the current page session.
+
+This is API-key authentication, not user identity or enterprise SSO. It does not yet provide role-based project permissions, key expiry/rotation policy, request rate limiting, or tamper-evident audit logging. The API key must be transported over HTTPS in production.
+
+
+## Tenant isolation implementation
+
+Migration `0005_project_tenant_isolation.sql` assigns existing projects to the initial organization and adds organization ownership. All persisted project workflows scope access through the organization resolved from the bearer API key: projects, drawings, revisions, BOQ items, takeoffs, rates, and cost-impact calculations. IDs belonging to another organization return not-found responses. The default project is created independently per organization under a transaction-scoped advisory lock.
+
+The bootstrap administrator key can create organizations at `POST /api/v1/organizations`. Organization keys can create and revoke additional keys but cannot provision organizations. The browser workspace accepts a key in its header input and sends it as an authorization header. Keys are held in page memory only.
+
+This does not provide SSO, user accounts, fine-grained role-based access, key expiry/rotation policy, rate limiting, or tamper-evident audit logging.

@@ -52,11 +52,25 @@ struct AppState {
 #[derive(Clone)]
 struct OrganizationContext {
     id: Uuid,
+    is_admin: bool,
 }
 
 #[derive(Deserialize)]
 struct CreateApiKeyRequest {
     label: String,
+}
+
+#[derive(Deserialize)]
+struct CreateOrganizationRequest {
+    name: String,
+}
+
+#[derive(Serialize)]
+struct CreatedOrganizationResponse {
+    id: Uuid,
+    name: String,
+    api_key: String,
+    warning: &'static str,
 }
 
 #[derive(Serialize)]
@@ -374,34 +388,54 @@ async fn health() -> Json<HealthResponse> {
     })
 }
 
-async fn get_or_create_default_project(db: &PgPool) -> Result<Uuid, sqlx::Error> {
-    if let Some((id,)) = sqlx::query_as::<_, (Uuid,)>("SELECT id FROM projects WHERE name = $1")
-        .bind(DEFAULT_PROJECT_NAME)
-        .fetch_optional(db)
-        .await?
-    {
-        return Ok(id);
-    }
-    let (id,): (Uuid,) = sqlx::query_as("INSERT INTO projects (name) VALUES ($1) RETURNING id")
-        .bind(DEFAULT_PROJECT_NAME)
-        .fetch_one(db)
+async fn get_or_create_default_project(
+    db: &PgPool,
+    organization_id: Uuid,
+) -> Result<Uuid, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(organization_id.to_string())
+        .execute(&mut *tx)
         .await?;
+    let existing: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM projects WHERE organization_id = $1 AND name = $2 ORDER BY id LIMIT 1",
+    )
+    .bind(organization_id)
+    .bind(DEFAULT_PROJECT_NAME)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let id = if let Some((id,)) = existing {
+        id
+    } else {
+        let (id,): (Uuid,) = sqlx::query_as(
+            "INSERT INTO projects (organization_id, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(organization_id)
+        .bind(DEFAULT_PROJECT_NAME)
+        .fetch_one(&mut *tx)
+        .await?;
+        id
+    };
+    tx.commit().await?;
     Ok(id)
 }
 
 async fn create_project(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     Json(request): Json<CreateProjectRequest>,
 ) -> Result<(StatusCode, Json<ProjectResponse>), ApiError> {
     let name = request.name.trim();
     if name.is_empty() {
         return Err(ApiError::bad_request("project name must not be empty"));
     }
-    let (id,): (Uuid,) = sqlx::query_as("INSERT INTO projects (name) VALUES ($1) RETURNING id")
-        .bind(name)
-        .fetch_one(&state.db)
-        .await
-        .map_err(db_error)?;
+    let (id,): (Uuid,) =
+        sqlx::query_as("INSERT INTO projects (organization_id, name) VALUES ($1, $2) RETURNING id")
+            .bind(organization.id)
+            .bind(name)
+            .fetch_one(&state.db)
+            .await
+            .map_err(db_error)?;
     Ok((
         StatusCode::CREATED,
         Json(ProjectResponse {
@@ -413,11 +447,14 @@ async fn create_project(
 
 async fn list_projects(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
 ) -> Result<Json<Vec<ProjectResponse>>, ApiError> {
-    let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM projects ORDER BY name")
-        .fetch_all(&state.db)
-        .await
-        .map_err(db_error)?;
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM projects WHERE organization_id = $1 ORDER BY name")
+            .bind(organization.id)
+            .fetch_all(&state.db)
+            .await
+            .map_err(db_error)?;
     Ok(Json(
         rows.into_iter()
             .map(|(id, name)| ProjectResponse { id, name })
@@ -427,6 +464,7 @@ async fn list_projects(
 
 async fn create_drawing(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(project_id): AxumPath<Uuid>,
     Json(request): Json<CreateDrawingRequest>,
 ) -> Result<(StatusCode, Json<DrawingResponse>), ApiError> {
@@ -434,13 +472,18 @@ async fn create_drawing(
     if name.is_empty() {
         return Err(ApiError::bad_request("drawing name must not be empty"));
     }
-    let (id,): (Uuid,) =
-        sqlx::query_as("INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id")
-            .bind(project_id)
-            .bind(name)
-            .fetch_one(&state.db)
-            .await
-            .map_err(db_error)?;
+    let id: Option<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO drawings (project_id, name)
+         SELECT id, $2 FROM projects WHERE id = $1 AND organization_id = $3
+         RETURNING id",
+    )
+    .bind(project_id)
+    .bind(name)
+    .bind(organization.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let (id,) = id.ok_or_else(|| ApiError::not_found("project not found"))?;
     Ok((
         StatusCode::CREATED,
         Json(DrawingResponse {
@@ -453,14 +496,20 @@ async fn create_drawing(
 
 async fn list_drawings(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(project_id): AxumPath<Uuid>,
 ) -> Result<Json<Vec<DrawingResponse>>, ApiError> {
-    let rows: Vec<(Uuid, String)> =
-        sqlx::query_as("SELECT id, name FROM drawings WHERE project_id = $1 ORDER BY name")
-            .bind(project_id)
-            .fetch_all(&state.db)
-            .await
-            .map_err(db_error)?;
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT d.id, d.name FROM drawings d
+         JOIN projects p ON p.id = d.project_id
+         WHERE d.project_id = $1 AND p.organization_id = $2
+         ORDER BY d.name",
+    )
+    .bind(project_id)
+    .bind(organization.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
     Ok(Json(
         rows.into_iter()
             .map(|(id, name)| DrawingResponse {
@@ -472,8 +521,6 @@ async fn list_drawings(
     ))
 }
 
-/// Reads exactly one PDF field named "file" out of a multipart request,
-/// validating it the same way regardless of which endpoint called it.
 async fn extract_single_pdf(
     mut multipart: Multipart,
 ) -> Result<(String, axum::body::Bytes), ApiError> {
@@ -598,6 +645,7 @@ fn revision_not_found(error: sqlx::Error) -> ApiError {
 /// later revisions to a drawing this created.
 async fn upload_new_drawing(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     multipart: Multipart,
 ) -> Result<(StatusCode, Json<RevisionResponse>), ApiError> {
     let (filename, bytes) = extract_single_pdf(multipart).await?;
@@ -607,7 +655,7 @@ async fn upload_new_drawing(
         .unwrap_or(&filename)
         .to_owned();
 
-    let project_id = get_or_create_default_project(&state.db)
+    let project_id = get_or_create_default_project(&state.db, organization.id)
         .await
         .map_err(db_error)?;
     let (drawing_id,): (Uuid,) =
@@ -650,12 +698,24 @@ async fn upload_new_drawing(
     ))
 }
 
-/// POST /api/v1/drawings/:id/revisions: add a new revision to an existing drawing.
 async fn upload_revision(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(drawing_id): AxumPath<Uuid>,
     multipart: Multipart,
 ) -> Result<(StatusCode, Json<RevisionResponse>), ApiError> {
+    let exists: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT d.id FROM drawings d JOIN projects p ON p.id = d.project_id
+         WHERE d.id = $1 AND p.organization_id = $2",
+    )
+    .bind(drawing_id)
+    .bind(organization.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    if exists.is_none() {
+        return Err(ApiError::not_found("drawing not found"));
+    }
     let (filename, bytes) = extract_single_pdf(multipart).await?;
     let revision_id = Uuid::new_v4();
     let storage_path = store_pdf(&state.upload_dir, revision_id, &bytes).await?;
@@ -691,15 +751,20 @@ async fn upload_revision(
 
 async fn list_revisions(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(drawing_id): AxumPath<Uuid>,
 ) -> Result<Json<Vec<RevisionResponse>>, ApiError> {
-    let exists: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM drawings WHERE id = $1")
-        .bind(drawing_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(db_error)?;
+    let exists: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT d.id FROM drawings d JOIN projects p ON p.id = d.project_id
+         WHERE d.id = $1 AND p.organization_id = $2",
+    )
+    .bind(drawing_id)
+    .bind(organization.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
     if exists.is_none() {
-        return Err(ApiError::not_found("the drawing does not exist"));
+        return Err(ApiError::not_found("drawing not found"));
     }
 
     let rows: Vec<(Uuid, i32, String, i64)> = sqlx::query_as(
@@ -729,6 +794,7 @@ async fn list_revisions(
 
 async fn create_boq_item(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(project_id): AxumPath<Uuid>,
     Json(request): Json<boq::CreateBoqItemRequest>,
 ) -> Result<(StatusCode, Json<boq::BoqItemResponse>), ApiError> {
@@ -746,19 +812,23 @@ async fn create_boq_item(
     }
     if !boq::valid_boq_unit(&request.unit) {
         return Err(ApiError::bad_request(
-            "BOQ unit must be a supported length (mm, cm, m, in, ft) or area (mm2, cm2, m2, in2, ft2) unit",
+            "BOQ unit must be a supported length or area unit",
         ));
     }
-    let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO boq_items (project_id, code, description, unit) VALUES ($1, $2, $3, $4) RETURNING id",
+    let id: Option<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO boq_items (project_id, code, description, unit)
+         SELECT id, $2, $3, $4 FROM projects WHERE id = $1 AND organization_id = $5
+         RETURNING id",
     )
     .bind(project_id)
     .bind(code)
     .bind(description)
     .bind(&request.unit)
-    .fetch_one(&state.db)
+    .bind(organization.id)
+    .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
+    let (id,) = id.ok_or_else(|| ApiError::not_found("project not found"))?;
     Ok((
         StatusCode::CREATED,
         Json(boq::BoqItemResponse {
@@ -773,12 +843,16 @@ async fn create_boq_item(
 
 async fn list_boq_items(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(project_id): AxumPath<Uuid>,
 ) -> Result<Json<Vec<boq::BoqItemResponse>>, ApiError> {
     let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
-        "SELECT id, code, description, unit FROM boq_items WHERE project_id = $1 ORDER BY code",
+        "SELECT i.id, i.code, i.description, i.unit FROM boq_items i
+         JOIN projects p ON p.id = i.project_id
+         WHERE i.project_id = $1 AND p.organization_id = $2 ORDER BY i.code",
     )
     .bind(project_id)
+    .bind(organization.id)
     .fetch_all(&state.db)
     .await
     .map_err(db_error)?;
@@ -797,6 +871,7 @@ async fn list_boq_items(
 
 async fn create_quantity_takeoff(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath((project_id, revision_id)): AxumPath<(Uuid, Uuid)>,
     Json(request): Json<boq::CreateTakeoffRequest>,
 ) -> Result<(StatusCode, Json<boq::TakeoffResponse>), ApiError> {
@@ -808,10 +883,12 @@ async fn create_quantity_takeoff(
 
     let storage_path: Option<(String,)> = sqlx::query_as(
         "SELECT r.storage_path FROM revisions r JOIN drawings d ON d.id = r.drawing_id
-         WHERE r.id = $1 AND d.project_id = $2",
+         JOIN projects p ON p.id = d.project_id
+         WHERE r.id = $1 AND d.project_id = $2 AND p.organization_id = $3",
     )
     .bind(revision_id)
     .bind(project_id)
+    .bind(organization.id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
@@ -834,12 +911,16 @@ async fn create_quantity_takeoff(
     )
     .map_err(ApiError::bad_request)?;
 
-    let item_rows: Vec<(Uuid, String, String, String)> =
-        sqlx::query_as("SELECT id, code, description, unit FROM boq_items WHERE project_id = $1")
-            .bind(project_id)
-            .fetch_all(&state.db)
-            .await
-            .map_err(db_error)?;
+    let item_rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT i.id, i.code, i.description, i.unit FROM boq_items i
+         JOIN projects p ON p.id = i.project_id
+         WHERE i.project_id = $1 AND p.organization_id = $2",
+    )
+    .bind(project_id)
+    .bind(organization.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
     let items: HashMap<Uuid, (String, String, String)> = item_rows
         .into_iter()
         .map(|(id, code, description, unit)| (id, (code, description, unit)))
@@ -965,13 +1046,20 @@ async fn create_quantity_takeoff(
 
 async fn get_quantity_takeoff(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(takeoff_id): AxumPath<Uuid>,
 ) -> Result<Json<boq::TakeoffResponse>, ApiError> {
     let header: Option<(Uuid, f64, String, f64, String)> = sqlx::query_as(
-        "SELECT revision_id, units_per_pdf_point, calibration_unit, scale_uncertainty_percent, geometry_coverage
-         FROM quantity_takeoffs WHERE id = $1",
+        "SELECT t.revision_id, t.units_per_pdf_point, t.calibration_unit,
+                t.scale_uncertainty_percent, t.geometry_coverage
+         FROM quantity_takeoffs t
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE t.id = $1 AND p.organization_id = $2",
     )
     .bind(takeoff_id)
+    .bind(organization.id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
@@ -985,7 +1073,8 @@ async fn get_quantity_takeoff(
     let rows: Vec<TakeoffLineRow> = sqlx::query_as(
         "SELECT l.id, l.boq_item_id, i.code, i.description, l.page_number, l.path_index,
                 l.measurement_kind, l.quantity, l.uncertainty, l.unit
-         FROM quantity_takeoff_lines l JOIN boq_items i ON i.id = l.boq_item_id
+         FROM quantity_takeoff_lines l
+         JOIN boq_items i ON i.id = l.boq_item_id
          WHERE l.takeoff_id = $1 ORDER BY l.page_number, l.path_index",
     )
     .bind(takeoff_id)
@@ -1037,6 +1126,7 @@ async fn get_quantity_takeoff(
 async fn load_takeoff_aggregates(
     db: &PgPool,
     takeoff_id: Uuid,
+    organization_id: Uuid,
 ) -> Result<
     (
         BTreeMap<Uuid, boq::Aggregate>,
@@ -1048,10 +1138,15 @@ async fn load_takeoff_aggregates(
         "SELECT l.boq_item_id, i.code, i.description, i.unit,
                 SUM(l.quantity)::DOUBLE PRECISION, SUM(l.uncertainty)::DOUBLE PRECISION
          FROM quantity_takeoff_lines l JOIN boq_items i ON i.id = l.boq_item_id
-         WHERE l.takeoff_id = $1
+         JOIN quantity_takeoffs t ON t.id = l.takeoff_id
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE l.takeoff_id = $1 AND p.organization_id = $2
          GROUP BY l.boq_item_id, i.code, i.description, i.unit",
     )
     .bind(takeoff_id)
+    .bind(organization_id)
     .fetch_all(db)
     .await
     .map_err(db_error)?;
@@ -1076,6 +1171,7 @@ async fn load_takeoff_aggregates(
 
 async fn compare_quantity_takeoffs(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     Json(request): Json<boq::QuantityDeltaRequest>,
 ) -> Result<Json<boq::QuantityDeltaResponse>, ApiError> {
     if request.previous_takeoff_id == request.current_takeoff_id {
@@ -1085,17 +1181,25 @@ async fn compare_quantity_takeoffs(
     }
     let previous: Option<(Uuid, i32)> = sqlx::query_as(
         "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
-         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE t.id = $1 AND p.organization_id = $2",
     )
     .bind(request.previous_takeoff_id)
+    .bind(organization.id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
     let current: Option<(Uuid, i32)> = sqlx::query_as(
         "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
-         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE t.id = $1 AND p.organization_id = $2",
     )
     .bind(request.current_takeoff_id)
+    .bind(organization.id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
@@ -1115,9 +1219,9 @@ async fn compare_quantity_takeoffs(
     }
 
     let (previous_values, mut metadata) =
-        load_takeoff_aggregates(&state.db, request.previous_takeoff_id).await?;
+        load_takeoff_aggregates(&state.db, request.previous_takeoff_id, organization.id).await?;
     let (current_values, current_metadata) =
-        load_takeoff_aggregates(&state.db, request.current_takeoff_id).await?;
+        load_takeoff_aggregates(&state.db, request.current_takeoff_id, organization.id).await?;
     metadata.extend(current_metadata);
     let deltas =
         boq::delta_rows(previous_values, current_values).map_err(|_| ApiError::internal())?;
@@ -1153,6 +1257,7 @@ async fn compare_quantity_takeoffs(
 
 async fn create_boq_item_rate(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath((project_id, boq_item_id)): AxumPath<(Uuid, Uuid)>,
     Json(request): Json<costs::CreateRateRequest>,
 ) -> Result<(StatusCode, Json<costs::RateResponse>), ApiError> {
@@ -1176,13 +1281,17 @@ async fn create_boq_item_rate(
             "rate source must contain 1 to 500 characters",
         ));
     }
-    let item: Option<(String, String)> =
-        sqlx::query_as("SELECT code, unit FROM boq_items WHERE id = $1 AND project_id = $2")
-            .bind(boq_item_id)
-            .bind(project_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(db_error)?;
+    let item: Option<(String, String)> = sqlx::query_as(
+        "SELECT i.code, i.unit FROM boq_items i
+         JOIN projects p ON p.id = i.project_id
+         WHERE i.id = $1 AND i.project_id = $2 AND p.organization_id = $3",
+    )
+    .bind(boq_item_id)
+    .bind(project_id)
+    .bind(organization.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
     let (code, unit) =
         item.ok_or_else(|| ApiError::not_found("BOQ item not found in this project"))?;
     let id = Uuid::new_v4();
@@ -1231,6 +1340,7 @@ async fn create_boq_item_rate(
 
 async fn calculate_cost_impact(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     Json(request): Json<costs::CostImpactRequest>,
 ) -> Result<Json<costs::CostImpactResponse>, ApiError> {
     if request.previous_takeoff_id == request.current_takeoff_id {
@@ -1263,17 +1373,25 @@ async fn calculate_cost_impact(
     })?;
     let previous: Option<(Uuid, i32)> = sqlx::query_as(
         "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
-         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE t.id = $1 AND p.organization_id = $2",
     )
     .bind(request.previous_takeoff_id)
+    .bind(organization.id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
     let current: Option<(Uuid, i32)> = sqlx::query_as(
         "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
-         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE t.id = $1 AND p.organization_id = $2",
     )
     .bind(request.current_takeoff_id)
+    .bind(organization.id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
@@ -1293,9 +1411,9 @@ async fn calculate_cost_impact(
     }
 
     let (previous_values, mut metadata) =
-        load_takeoff_aggregates(&state.db, request.previous_takeoff_id).await?;
+        load_takeoff_aggregates(&state.db, request.previous_takeoff_id, organization.id).await?;
     let (current_values, current_metadata) =
-        load_takeoff_aggregates(&state.db, request.current_takeoff_id).await?;
+        load_takeoff_aggregates(&state.db, request.current_takeoff_id, organization.id).await?;
     metadata.extend(current_metadata);
     let deltas =
         boq::delta_rows(previous_values, current_values).map_err(|_| ApiError::internal())?;
@@ -1321,13 +1439,18 @@ async fn calculate_cost_impact(
             continue;
         }
         let rate: Option<(i64, String, String)> = sqlx::query_as(
-            "SELECT rate_minor_units, effective_from::text, source FROM boq_item_rates
-             WHERE boq_item_id = $1 AND currency = $2 AND effective_from <= $3::date
-             ORDER BY effective_from DESC LIMIT 1",
+            "SELECT r.rate_minor_units, r.effective_from::text, r.source
+             FROM boq_item_rates r
+             JOIN boq_items i ON i.id = r.boq_item_id
+             JOIN projects p ON p.id = i.project_id
+             WHERE r.boq_item_id = $1 AND r.currency = $2
+               AND r.effective_from <= $3::date AND p.organization_id = $4
+             ORDER BY r.effective_from DESC LIMIT 1",
         )
         .bind(id)
         .bind(&request.currency)
         .bind(&request.as_of_date)
+        .bind(organization.id)
         .fetch_optional(&state.db)
         .await
         .map_err(|error| {
@@ -1440,8 +1563,8 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
         .into_response();
     }
     let digest = Sha256::digest(token.as_bytes()).to_vec();
-    let organization_id: Option<(Uuid,)> = match sqlx::query_as(
-        "SELECT organization_id FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
+    let organization: Option<(Uuid, bool)> = match sqlx::query_as(
+        "SELECT organization_id, is_admin FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
     )
     .bind(digest)
     .fetch_optional(&state.db)
@@ -1450,7 +1573,7 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
         Ok(row) => row,
         Err(error) => return db_error(error).into_response(),
     };
-    let Some((organization_id,)) = organization_id else {
+    let Some((organization_id, is_admin)) = organization else {
         return ApiError {
             status: StatusCode::UNAUTHORIZED,
             message: "a valid bearer API key is required".to_owned(),
@@ -1459,8 +1582,59 @@ async fn authenticate(State(state): State<AppState>, mut request: Request, next:
     };
     request.extensions_mut().insert(OrganizationContext {
         id: organization_id,
+        is_admin,
     });
     next.run(request).await
+}
+
+async fn create_organization(
+    State(state): State<AppState>,
+    Extension(context): Extension<OrganizationContext>,
+    Json(request): Json<CreateOrganizationRequest>,
+) -> Result<(StatusCode, Json<CreatedOrganizationResponse>), ApiError> {
+    if !context.is_admin {
+        return Err(ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: "administrator API key required".to_owned(),
+        });
+    }
+    let name = request.name.trim();
+    if name.is_empty() || name.len() > 200 {
+        return Err(ApiError::bad_request(
+            "organization name must contain 1 to 200 characters",
+        ));
+    }
+    let organization_id = Uuid::new_v4();
+    let api_key_id = Uuid::new_v4();
+    let secret = format!("pd_live_{}", Uuid::new_v4().simple());
+    let digest = Sha256::digest(secret.as_bytes()).to_vec();
+    let mut tx = state.db.begin().await.map_err(db_error)?;
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+        .bind(organization_id)
+        .bind(name)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    sqlx::query(
+        "INSERT INTO api_keys (id, organization_id, key_hash, label, is_admin)
+         VALUES ($1, $2, $3, 'Initial organization key', FALSE)",
+    )
+    .bind(api_key_id)
+    .bind(organization_id)
+    .bind(digest)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedOrganizationResponse {
+            id: organization_id,
+            name: name.to_owned(),
+            api_key: secret,
+            warning: "Copy this organization API key now. It cannot be retrieved again.",
+        }),
+    ))
 }
 
 async fn create_api_key(
@@ -1526,9 +1700,9 @@ async fn bootstrap_api_key(db: &PgPool) -> Result<(), Box<dyn std::error::Error>
     }
     let digest = Sha256::digest(token.as_bytes()).to_vec();
     sqlx::query(
-        "INSERT INTO api_keys (organization_id, key_hash, label)
-         VALUES ('00000000-0000-0000-0000-000000000001', $1, 'Bootstrap administrator')
-         ON CONFLICT (key_hash) DO NOTHING",
+        "INSERT INTO api_keys (organization_id, key_hash, label, is_admin)
+         VALUES ('00000000-0000-0000-0000-000000000001', $1, 'Bootstrap administrator', TRUE)
+         ON CONFLICT (key_hash) DO UPDATE SET is_admin = TRUE",
     )
     .bind(digest)
     .execute(db)
@@ -1536,8 +1710,25 @@ async fn bootstrap_api_key(db: &PgPool) -> Result<(), Box<dyn std::error::Error>
     Ok(())
 }
 
+#[cfg(test)]
+async fn inject_test_organization(mut request: Request, next: Next) -> Response {
+    let id = request
+        .headers()
+        .get("x-test-organization-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .unwrap_or_else(|| {
+            Uuid::parse_str("00000000-0000-0000-0000-000000000001")
+                .expect("static test organization UUID is valid")
+        });
+    request
+        .extensions_mut()
+        .insert(OrganizationContext { id, is_admin: true });
+    next.run(request).await
+}
+
 fn build_app(state: AppState) -> Router {
-    Router::new()
+    let app = Router::new()
         .route("/health", get(health))
         .route("/api/v1/pdf/inspect", post(inspect_pdf))
         .route("/api/v1/pdf/geometry", post(extract_geometry))
@@ -1560,6 +1751,7 @@ fn build_app(state: AppState) -> Router {
             post(create_boq_item_rate),
         )
         .route("/api/v1/cost-impact", post(calculate_cost_impact))
+        .route("/api/v1/organizations", post(create_organization))
         .route("/api/v1/api-keys", post(create_api_key))
         .route("/api/v1/api-keys/{key_id}", delete(revoke_api_key))
         .route(
@@ -1572,7 +1764,10 @@ fn build_app(state: AppState) -> Router {
             post(upload_revision).get(list_revisions),
         )
         .layer(DefaultBodyLimit::max(2 * MAX_UPLOAD_BYTES + 1024 * 1024))
-        .with_state(state)
+        .with_state(state);
+    #[cfg(test)]
+    let app = app.layer(middleware::from_fn(inject_test_organization));
+    app
 }
 
 async fn connect_db(database_url: &str) -> Result<PgPool, sqlx::Error> {
@@ -1772,12 +1967,14 @@ mod tests {
         let state = test_state().await;
         let upload_dir = state.upload_dir.clone();
         let db = state.db.clone();
-        let (project_id,): (Uuid,) =
-            sqlx::query_as("INSERT INTO projects (name) VALUES ($1) RETURNING id")
-                .bind(format!("BOQ integration {}", Uuid::new_v4()))
-                .fetch_one(&db)
-                .await
-                .unwrap();
+        let (project_id,): (Uuid,) = sqlx::query_as(
+            "INSERT INTO projects (organization_id, name) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(Uuid::parse_str("00000000-0000-0000-0000-000000000001").unwrap())
+        .bind(format!("BOQ integration {}", Uuid::new_v4()))
+        .fetch_one(&db)
+        .await
+        .unwrap();
         let (drawing_id,): (Uuid,) =
             sqlx::query_as("INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id")
                 .bind(project_id)
@@ -1893,6 +2090,90 @@ mod tests {
             .await
             .unwrap();
         tokio::fs::remove_dir_all(upload_dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn project_listing_isolated_by_organization() {
+        use tower::ServiceExt;
+
+        let state = test_state().await;
+        let db = state.db.clone();
+        let organization_id = Uuid::new_v4();
+        sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+            .bind(organization_id)
+            .bind(format!("Tenant {}", organization_id))
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let project_name = format!("Tenant project {}", Uuid::new_v4());
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/v1/projects")
+            .header("content-type", "application/json")
+            .header("x-test-organization-id", organization_id.to_string())
+            .body(axum::body::Body::from(
+                serde_json::json!({ "name": project_name }).to_string(),
+            ))
+            .unwrap();
+        let app = build_app(state);
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+
+        let default_response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(default_response.status(), StatusCode::OK);
+        let default_body = axum::body::to_bytes(default_response.into_body(), 16_384)
+            .await
+            .unwrap();
+        let default_projects: serde_json::Value = serde_json::from_slice(&default_body).unwrap();
+        assert!(!default_projects
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|project| project["name"] == project_name));
+
+        let tenant_response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/projects")
+                    .header("x-test-organization-id", organization_id.to_string())
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tenant_response.status(), StatusCode::OK);
+        let tenant_body = axum::body::to_bytes(tenant_response.into_body(), 16_384)
+            .await
+            .unwrap();
+        let tenant_projects: serde_json::Value = serde_json::from_slice(&tenant_body).unwrap();
+        assert!(tenant_projects
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|project| project["name"] == project_name));
+
+        sqlx::query("DELETE FROM projects WHERE organization_id = $1")
+            .bind(organization_id)
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM organizations WHERE id = $1")
+            .bind(organization_id)
+            .execute(&db)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

@@ -348,6 +348,7 @@ export default function RevisionCompare() {
     setError("");
     setComparison(null);
     setReviewStatuses({});
+    setSelectedSessionId("");
     try {
       const result = await comparePage(oldFile, newFile, pageNumber);
       setComparison(result);

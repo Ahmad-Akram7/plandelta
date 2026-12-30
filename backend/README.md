@@ -1,0 +1,102 @@
+# PlanDelta backend
+
+A small Rust HTTP service for the first application milestone.
+
+## Requirements
+
+- Rust stable and Cargo
+- PostgreSQL 13+ reachable at `DATABASE_URL` (migrations run automatically on
+  startup)
+
+## Run
+
+Start Postgres (or point `DATABASE_URL` at your own instance):
+
+```sh
+docker compose up -d postgres
+```
+
+From the repository root:
+
+```sh
+cargo run -p plandelta-backend
+```
+
+The service listens on `127.0.0.1:3000` by default and stores uploads in
+`data/uploads`. Override these values with:
+
+- `PLANDELTA_BIND`: listen address, for example `127.0.0.1:3000`
+- `PLANDELTA_UPLOAD_DIR`: upload directory
+- `DATABASE_URL`: Postgres connection string, defaults to
+  `postgres://postgres:postgres@localhost:5432/plandelta`
+
+## Data model
+
+- `projects`: top-level container, auto-created as `Default` the first time a
+  drawing is uploaded without an explicit project.
+- `drawings`: a named drawing within a project.
+- `revisions`: one uploaded PDF per drawing, numbered sequentially
+  (`revision_number`), each with its own stored file.
+
+## API
+
+- `GET /health`: service health.
+- `POST /api/v1/projects`: JSON body `{"name": "..."}`, creates a project.
+- `GET /api/v1/projects`: list projects.
+- `POST /api/v1/projects/:project_id/drawings`: JSON body `{"name": "..."}`,
+  creates a drawing under that project.
+- `GET /api/v1/projects/:project_id/drawings`: list drawings in a project.
+- `POST /api/v1/drawings`: multipart upload (field `file`) that auto-creates a
+  drawing, under the `Default` project, with the uploaded file as revision 1.
+  Kept for compatibility with the single-step upload workspace.
+- `POST /api/v1/drawings/:drawing_id/revisions`: multipart upload (field
+  `file`) that adds the next revision to an existing drawing.
+- `GET /api/v1/drawings/:drawing_id/revisions`: list a drawing's revisions in
+  order.
+
+Every upload endpoint applies the same checks: the filename must end in
+`.pdf`, the PDF header must occur within the first 1024 bytes, and the file
+must not exceed 25 MiB. Successful uploads return HTTP 201 with the revision's
+ID, drawing ID, revision number, original filename, byte count, and
+`uploaded_unprocessed` status. Files are stored under a server-generated UUID
+filename; the supplied filename is never used as a path.
+
+## PDF inspection and geometry
+
+- `POST /api/v1/pdf/inspect`: page metadata and decoded content-stream operators.
+- `POST /api/v1/pdf/geometry`: extracted path geometry in a normalized page coordinate system.
+
+Both endpoints accept one multipart PDF field named `file`.
+
+## Vector PDF inspection
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/pdf/inspect \
+  -F 'file=@drawing.pdf'
+```
+
+The inspection endpoint parses PDF page dictionaries and decoded content streams.
+It returns page boxes, rotation, and content-stream operators with their raw
+operands. Path/graphics and text operators are tagged separately. String
+operands are returned as hexadecimal bytes; font decoding and glyph-to-Unicode
+mapping are not performed.
+
+Coordinates and operands remain in PDF user space. Graphics-state matrices are
+preserved as operators but are not applied to transform path coordinates into
+page space. This is extraction groundwork, not yet a geometric diff engine or
+a reliable measurement system. The parser caps inspection at 500 pages and
+100,000 decoded operators per document.
+
+## Current limits and security
+
+PlanDelta now performs limited PDF parsing for inspection; it is not yet a
+drawing comparison, rendering, or measurement engine. A PDF header check is
+only a format sanity check and does not establish that a file is valid, safe to
+render, or free of malicious content. The inspection endpoint passes uploaded
+PDF bytes to a PDF parsing library, so parsing untrusted files expands the
+attack surface even though page and operator limits are enforced.
+
+Authentication, organization isolation, malware scanning, and PDF
+normalization are not implemented. Do not expose this service to the public
+internet or upload confidential drawings to an exposed instance until those
+controls and appropriate resource isolation are in place.

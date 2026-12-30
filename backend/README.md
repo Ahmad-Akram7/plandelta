@@ -64,7 +64,7 @@ filename; the supplied filename is never used as a path.
 ## PDF inspection, geometry, and text
 
 - `POST /api/v1/pdf/inspect`: page metadata and decoded content-stream operators.
-- `POST /api/v1/pdf/geometry`: extracted path geometry in a normalized page coordinate system.
+- `POST /api/v1/pdf/geometry`: limited extracted path geometry in a normalized page coordinate system, plus unsupported geometry-semantics metadata.
 - `POST /api/v1/pdf/text`: decoded page-stream text chunks grouped by page, with undecodable chunks reported separately.
 
 All three endpoints accept one multipart PDF field named `file`. Text extraction reports `no_text` when no text can be extracted; this does not prove the page is visually blank. Scanned pages, text converted to vector outlines, and text inside Form XObjects are not extracted by the current lopdf 0.38 implementation.
@@ -82,11 +82,16 @@ operands. Path/graphics and text operators are tagged separately. String
 operands are returned as hexadecimal bytes; font decoding and glyph-to-Unicode
 mapping are not performed.
 
-Coordinates and operands remain in PDF user space. Graphics-state matrices are
-preserved as operators but are not applied to transform path coordinates into
-page space. This is extraction groundwork, not yet a geometric diff engine or
-a reliable measurement system. Inspection, geometry, and text extraction cap documents at 500 pages and
-100,000 decoded page-content operators.
+Geometry coordinates are transformed into CropBox-relative, top-left page space
+in PDF points. The extractor normalizes the `c`, `v`, and `y` cubic Bézier path
+operators. Each geometry page also returns `unsupported_geometry_operators`
+(the distinct operators not represented in the extracted geometry) and
+`unsupported_geometry_operator_count` (their total occurrences). This currently
+includes clipping, stroke/style, color, shading, and `Do` XObject invocation
+semantics. Form XObjects are not traversed, so paths inside them are absent.
+The response is therefore a partial geometry inventory, not a complete vector
+diff or a reliable measurement system. Inspection, geometry, and text extraction
+cap documents at 500 pages and 100,000 decoded page-content operators.
 
 ## Current limits and security
 

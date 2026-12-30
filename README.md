@@ -4,7 +4,7 @@ PlanDelta is an evidence-backed construction drawing revision intelligence proje
 
 ## Current status
 
-The repository contains a React upload workspace connected to a Rust API backed by PostgreSQL, plus an isolated geometry benchmark. PDF intake, page-level text extraction, normalized vector-path extraction, and local browser PDF page preview are implemented. A local page-level visual comparison identifies candidate pixel-change regions and applies bounded x/y translation registration before comparison. Rotation/scale correction, saved comparisons, measurement, BOQ impact, and authentication are not implemented yet.
+The repository contains a React upload workspace connected to a Rust API backed by PostgreSQL, plus an isolated geometry benchmark. PDF intake, page-level text extraction, normalized vector-path extraction, and local browser PDF page preview are implemented. A local page-level visual comparison identifies candidate pixel-change regions and applies bounded translation, rotation, and uniform-scale registration. Saved comparisons are browser-local. Measurement, BOQ impact, authentication, and server-side review persistence remain unimplemented.
 
 - [Frontend](frontend/README.md)
 - [Rust backend](backend/README.md)
@@ -48,10 +48,14 @@ TypeScript and React for the interface, Rust for the core backend and processing
 
 ### PDF geometry API
 
-The backend exposes `POST /api/v1/pdf/geometry` for basic vector path extraction.
+The backend exposes `POST /api/v1/pdf/geometry` for limited vector path extraction.
 Path coordinates are transformed into CropBox-relative, top-left page space,
 with page rotations of 0, 90, 180 or 270 degrees applied. Values are in PDF
-points; this endpoint does not calculate quantities or compare revisions.
+points. Cubic curve operators `c`, `v`, and `y` are normalized to cubic segments.
+The response reports path/graphics operators whose clipping, paint, stroke, color,
+or XObject semantics are not represented. Form XObjects are not traversed, so
+this is not a complete page-geometry inventory and must not be treated as a
+complete vector diff or measurement source.
 
 
 ### PDF text extraction API

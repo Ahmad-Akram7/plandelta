@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use lopdf::{content::Operation, Document, Object};
 use serde::Serialize;
 
@@ -17,6 +19,8 @@ pub struct GeometryPage {
     pub height: f64,
     pub coordinate_system: &'static str,
     pub paths: Vec<VectorPath>,
+    pub unsupported_geometry_operators: Vec<String>,
+    pub unsupported_geometry_operator_count: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -122,7 +126,8 @@ pub fn extract(bytes: &[u8]) -> Result<GeometryDocument, String> {
             return Err("PDF exceeds the 100000-operator limit".into());
         }
 
-        let mut extracted = paths(&content.operations)?;
+        let extraction = paths(&content.operations)?;
+        let mut extracted = extraction.paths;
         for path in &mut extracted {
             for segment in &mut path.segments {
                 transform_segment(segment, page_matrix);
@@ -138,6 +143,8 @@ pub fn extract(bytes: &[u8]) -> Result<GeometryDocument, String> {
             height,
             coordinate_system: "crop_box_top_left_points",
             paths: extracted,
+            unsupported_geometry_operators: extraction.unsupported_operators.into_iter().collect(),
+            unsupported_geometry_operator_count: extraction.unsupported_geometry_operator_count,
         });
     }
 
@@ -167,11 +174,21 @@ fn validate_rotation(page_number: u32, raw: f64) -> Result<i64, String> {
     Ok(rounded.rem_euclid(360))
 }
 
-fn paths(ops: &[Operation]) -> Result<Vec<VectorPath>, String> {
+struct PathExtraction {
+    paths: Vec<VectorPath>,
+    unsupported_operators: BTreeSet<String>,
+    unsupported_geometry_operator_count: usize,
+}
+
+fn paths(ops: &[Operation]) -> Result<PathExtraction, String> {
     let mut m = Matrix::ID;
     let mut stack: Vec<Matrix> = Vec::new();
     let mut cur: Vec<PathSegment> = Vec::new();
+    let mut current_point: Option<(f64, f64)> = None;
+    let mut subpath_start: Option<(f64, f64)> = None;
     let mut out: Vec<VectorPath> = Vec::new();
+    let mut unsupported_operators = BTreeSet::new();
+    let mut unsupported_geometry_operator_count = 0usize;
 
     for op in ops {
         let v: Vec<f64> = op
@@ -188,40 +205,88 @@ fn paths(ops: &[Operation]) -> Result<Vec<VectorPath>, String> {
                 m = m.concat(Matrix([v[0], v[1], v[2], v[3], v[4], v[5]]));
             }
             "m" if v.len() == 2 => {
-                let (x, y) = m.point(v[0], v[1]);
-                cur.push(PathSegment::MoveTo { x, y });
+                let point = m.point(v[0], v[1]);
+                cur.push(PathSegment::MoveTo {
+                    x: point.0,
+                    y: point.1,
+                });
+                current_point = Some(point);
+                subpath_start = Some(point);
             }
             "l" if v.len() == 2 => {
-                let (x, y) = m.point(v[0], v[1]);
-                cur.push(PathSegment::LineTo { x, y });
+                let point = m.point(v[0], v[1]);
+                cur.push(PathSegment::LineTo {
+                    x: point.0,
+                    y: point.1,
+                });
+                current_point = Some(point);
             }
             "c" if v.len() == 6 => {
-                let (x1, y1) = m.point(v[0], v[1]);
-                let (x2, y2) = m.point(v[2], v[3]);
-                let (x3, y3) = m.point(v[4], v[5]);
+                let p1 = m.point(v[0], v[1]);
+                let p2 = m.point(v[2], v[3]);
+                let p3 = m.point(v[4], v[5]);
                 cur.push(PathSegment::CurveTo {
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    x3,
-                    y3,
+                    x1: p1.0,
+                    y1: p1.1,
+                    x2: p2.0,
+                    y2: p2.1,
+                    x3: p3.0,
+                    y3: p3.1,
                 });
+                current_point = Some(p3);
+            }
+            "v" if v.len() == 4 => {
+                let p1 = current_point.ok_or("curve operator v has no current point")?;
+                let p2 = m.point(v[0], v[1]);
+                let p3 = m.point(v[2], v[3]);
+                cur.push(PathSegment::CurveTo {
+                    x1: p1.0,
+                    y1: p1.1,
+                    x2: p2.0,
+                    y2: p2.1,
+                    x3: p3.0,
+                    y3: p3.1,
+                });
+                current_point = Some(p3);
+            }
+            "y" if v.len() == 4 => {
+                let p1 = m.point(v[0], v[1]);
+                let p3 = m.point(v[2], v[3]);
+                cur.push(PathSegment::CurveTo {
+                    x1: p1.0,
+                    y1: p1.1,
+                    x2: p3.0,
+                    y2: p3.1,
+                    x3: p3.0,
+                    y3: p3.1,
+                });
+                current_point = Some(p3);
             }
             "re" if v.len() == 4 => {
-                let (x, y) = m.point(v[0], v[1]);
-                cur.push(PathSegment::MoveTo { x, y });
+                let first = m.point(v[0], v[1]);
+                cur.push(PathSegment::MoveTo {
+                    x: first.0,
+                    y: first.1,
+                });
                 for (x, y) in [
                     (v[0] + v[2], v[1]),
                     (v[0] + v[2], v[1] + v[3]),
                     (v[0], v[1] + v[3]),
                 ] {
-                    let (x, y) = m.point(x, y);
-                    cur.push(PathSegment::LineTo { x, y });
+                    let point = m.point(x, y);
+                    cur.push(PathSegment::LineTo {
+                        x: point.0,
+                        y: point.1,
+                    });
                 }
                 cur.push(PathSegment::Close);
+                current_point = Some(first);
+                subpath_start = Some(first);
             }
-            "h" => cur.push(PathSegment::Close),
+            "h" => {
+                cur.push(PathSegment::Close);
+                current_point = subpath_start;
+            }
             "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
                 if !cur.is_empty() {
                     if matches!(op.operator.as_str(), "s" | "b" | "b*") {
@@ -232,13 +297,31 @@ fn paths(ops: &[Operation]) -> Result<Vec<VectorPath>, String> {
                         paint_operator: op.operator.clone(),
                     });
                 }
+                current_point = None;
+                subpath_start = None;
             }
-            "n" => cur.clear(),
+            "n" => {
+                cur.clear();
+                current_point = None;
+                subpath_start = None;
+            }
+            // These operators affect clipping, painting, or invoked XObjects. The
+            // path coordinates remain extractable, but their rendered semantics
+            // are not represented by this geometry API.
+            "w" | "J" | "j" | "M" | "d" | "ri" | "i" | "gs" | "Do" | "sh" | "W" | "W*" | "G"
+            | "g" | "RG" | "rg" | "K" | "k" | "CS" | "cs" | "SC" | "SCN" | "sc" | "scn" => {
+                unsupported_operators.insert(op.operator.clone());
+                unsupported_geometry_operator_count += 1;
+            }
             _ => {}
         }
     }
 
-    Ok(out)
+    Ok(PathExtraction {
+        paths: out,
+        unsupported_operators,
+        unsupported_geometry_operator_count,
+    })
 }
 
 /// Walks the page tree looking for `key` on the page or any ancestor.
@@ -361,6 +444,59 @@ mod tests {
         let mut b = Vec::new();
         d.save_to(&mut b).unwrap();
         b
+    }
+
+    #[test]
+    fn expands_curve_shorthand_operators() {
+        let g = extract(&sample(vec![
+            Operation::new("m", vec![10.into(), 20.into()]),
+            Operation::new("v", vec![30.into(), 40.into(), 50.into(), 60.into()]),
+            Operation::new("y", vec![60.into(), 30.into(), 80.into(), 20.into()]),
+            Operation::new("S", vec![]),
+        ]))
+        .unwrap();
+
+        let segments = &g.pages[0].paths[0].segments;
+        assert!(matches!(
+            segments[1],
+            PathSegment::CurveTo {
+                x1: 10.0,
+                y1: 80.0,
+                x2: 30.0,
+                y2: 60.0,
+                x3: 50.0,
+                y3: 40.0
+            }
+        ));
+        assert!(matches!(
+            segments[2],
+            PathSegment::CurveTo {
+                x1: 60.0,
+                y1: 70.0,
+                x2: 80.0,
+                y2: 80.0,
+                x3: 80.0,
+                y3: 80.0
+            }
+        ));
+    }
+
+    #[test]
+    fn reports_unrepresented_paint_and_xobject_semantics() {
+        let g = extract(&sample(vec![
+            Operation::new("w", vec![2.into()]),
+            Operation::new("Do", vec![lopdf::Object::Name(b"X1".to_vec())]),
+            Operation::new("m", vec![1.into(), 2.into()]),
+            Operation::new("l", vec![3.into(), 4.into()]),
+            Operation::new("S", vec![]),
+        ]))
+        .unwrap();
+
+        assert_eq!(g.pages[0].unsupported_geometry_operator_count, 2);
+        assert_eq!(
+            g.pages[0].unsupported_geometry_operators,
+            vec!["Do".to_owned(), "w".to_owned()]
+        );
     }
 
     #[test]

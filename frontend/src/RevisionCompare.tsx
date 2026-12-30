@@ -298,7 +298,7 @@ function validPdf(file: File): string | null {
   return null;
 }
 
-export default function RevisionCompare() {
+export default function RevisionCompare({ apiKey }: { apiKey: string }) {
   const [oldFile, setOldFile] = useState<File | null>(null);
   const [newFile, setNewFile] = useState<File | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
@@ -307,6 +307,10 @@ export default function RevisionCompare() {
   const [savedSessions, setSavedSessions] = useState<ComparisonSession<Comparison>[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState("");
   const [storageError, setStorageError] = useState("");
+  const [persistentSessionId, setPersistentSessionId] = useState("");
+  const [auditMessage, setAuditMessage] = useState("");
+  const [auditError, setAuditError] = useState("");
+  const [reviewSaving, setReviewSaving] = useState("");
 
   useEffect(() => {
     listComparisonSessions<Comparison>()
@@ -334,6 +338,82 @@ export default function RevisionCompare() {
     }
   }
 
+  async function saveAuditRecord() {
+    if (!comparison || !apiKey.trim() || persistentSessionId) return;
+    setAuditError("");
+    setAuditMessage("");
+    try {
+      const response = await fetch(`${import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, "") ?? ""}/api/v1/comparison-sessions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          title: `${oldFile?.name ?? "Previous PDF"} → ${newFile?.name ?? "New PDF"} · Page ${comparison.pageNumber}`,
+          page_number: comparison.pageNumber,
+          page_count: comparison.pageCount,
+          width: comparison.width,
+          height: comparison.height,
+          changed_percent: comparison.changedPercent,
+          alignment_x: comparison.alignmentX,
+          alignment_y: comparison.alignmentY,
+          registration_improvement: comparison.registrationImprovement,
+          registration_scale: comparison.registrationScale,
+          registration_rotation_degrees: comparison.registrationRotationDegrees,
+          candidates: comparison.regions.map((region) => ({
+            candidate_key: region.id,
+            x: region.x,
+            y: region.y,
+            width: region.width,
+            height: region.height,
+            status: reviewStatuses[region.id] ?? "pending",
+          })),
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || typeof payload.id !== "string") {
+        throw new Error(typeof payload.error === "string" ? payload.error : `Audit save failed (${response.status}).`);
+      }
+      setPersistentSessionId(payload.id);
+      setAuditMessage("Comparison metadata and current review decisions are stored in the organization audit trail.");
+    } catch (cause) {
+      setAuditError(cause instanceof Error ? cause.message : "Could not save the audit record.");
+    }
+  }
+
+  async function updateCandidateStatus(candidateKey: string, status: ReviewStatus) {
+    if (persistentSessionId && apiKey.trim()) {
+      setReviewSaving(candidateKey);
+      setAuditError("");
+      try {
+        const response = await fetch(
+          `${import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, "") ?? ""}/api/v1/comparison-sessions/${persistentSessionId}/candidates/${encodeURIComponent(candidateKey)}/reviews`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              Authorization: `Bearer ${apiKey}`,
+            },
+            body: JSON.stringify({ status }),
+          },
+        );
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(typeof payload.error === "string" ? payload.error : `Review update failed (${response.status}).`);
+        }
+        setReviewStatuses((current) => ({ ...current, [candidateKey]: status }));
+        setAuditMessage("Review decision appended to the organization audit trail.");
+      } catch (cause) {
+        setAuditError(cause instanceof Error ? cause.message : "Could not save the review decision.");
+      } finally {
+        setReviewSaving("");
+      }
+      return;
+    }
+    setReviewStatuses((current) => ({ ...current, [candidateKey]: status }));
+  }
+
   async function restoreSession(id: string) {
     if (!id) return;
     try {
@@ -343,6 +423,7 @@ export default function RevisionCompare() {
       setReviewStatuses(session.reviewStatuses);
       setPageNumber(session.comparison.pageNumber);
       setSelectedSessionId(id);
+      setPersistentSessionId("");
       setError("");
       setStorageError("");
     } catch {
@@ -370,6 +451,9 @@ export default function RevisionCompare() {
     setComparison(null);
     setReviewStatuses({});
     setSelectedSessionId("");
+    setPersistentSessionId("");
+    setAuditMessage("");
+    setAuditError("");
     try {
       const result = await comparePage(oldFile, newFile, pageNumber);
       setComparison(result);
@@ -400,6 +484,9 @@ export default function RevisionCompare() {
               const file = event.currentTarget.files?.[0] ?? null;
               setOldFile(file);
               setComparison(null);
+              setPersistentSessionId("");
+              setAuditMessage("");
+              setAuditError("");
               setError(file ? validPdf(file) ?? "" : "");
             }}
           />
@@ -414,6 +501,9 @@ export default function RevisionCompare() {
               const file = event.currentTarget.files?.[0] ?? null;
               setNewFile(file);
               setComparison(null);
+              setPersistentSessionId("");
+              setAuditMessage("");
+              setAuditError("");
               setError(file ? validPdf(file) ?? "" : "");
             }}
           />
@@ -459,6 +549,19 @@ export default function RevisionCompare() {
         <button type="button" onClick={() => void removeSession()} disabled={!selectedSessionId}>Delete</button>
       </div>
       {storageError && <p className="feedback error" role="alert">{storageError}</p>}
+      <div className="saved-session-controls">
+        <button
+          type="button"
+          onClick={() => void saveAuditRecord()}
+          disabled={!comparison || !apiKey.trim() || Boolean(persistentSessionId)}
+        >
+          {persistentSessionId ? "Audit record saved" : "Save server audit record"}
+        </button>
+        {persistentSessionId && <small>Audit ID: {persistentSessionId}</small>}
+      </div>
+      {auditMessage && <p className="boq-notice" role="status">{auditMessage}</p>}
+      {auditError && <p className="feedback error" role="alert">{auditError}</p>}
+
 
       {comparison && (
         <div className="comparison-result" aria-live="polite">
@@ -521,9 +624,9 @@ export default function RevisionCompare() {
                   </span>
                   <div className="candidate-review">
                     <span>Status: {reviewStatuses[region.id] ?? "pending"}</span>
-                    <button type="button" onClick={() => setReviewStatuses((current) => ({ ...current, [region.id]: "confirmed" }))}>Confirm</button>
-                    <button type="button" onClick={() => setReviewStatuses((current) => ({ ...current, [region.id]: "rejected" }))}>Reject</button>
-                    <button type="button" onClick={() => setReviewStatuses((current) => ({ ...current, [region.id]: "pending" }))}>Reset</button>
+                    <button type="button" onClick={() => void updateCandidateStatus(region.id, "confirmed")} disabled={reviewSaving === region.id}>Confirm</button>
+                    <button type="button" onClick={() => void updateCandidateStatus(region.id, "rejected")} disabled={reviewSaving === region.id}>Reject</button>
+                    <button type="button" onClick={() => void updateCandidateStatus(region.id, "pending")} disabled={reviewSaving === region.id}>Reset</button>
                   </div>
                 </li>
               ))}

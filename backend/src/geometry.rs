@@ -375,13 +375,18 @@ mod tests {
             Operation::new("S", vec![]),
         ]))
         .unwrap();
+
+        // cm [2, 0, 0, 2, 10, 5] maps (1, 2) -> (12, 9) and (3, 4) -> (16, 13).
+        // The page matrix for rotation 0 on MediaBox [0, 0, 200, 100] is
+        // (x, y) -> (x, 100 - y), so the final page-space points are
+        // (12, 91) and (16, 87).
         assert!(matches!(
             g.pages[0].paths[0].segments[0],
-            PathSegment::MoveTo { x: 12., y: 9. }
+            PathSegment::MoveTo { x: 12., y: 91. }
         ));
         assert!(matches!(
             g.pages[0].paths[0].segments[1],
-            PathSegment::LineTo { x: 16., y: 13. }
+            PathSegment::LineTo { x: 16., y: 87. }
         ));
     }
 

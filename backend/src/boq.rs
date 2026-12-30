@@ -137,14 +137,28 @@ pub fn delta_rows(
     previous: BTreeMap<Uuid, Aggregate>,
     current: BTreeMap<Uuid, Aggregate>,
 ) -> Result<
-    BTreeMap<Uuid, (Option<Aggregate>, Option<Aggregate>, Option<f64>, Option<f64>, &'static str)>,
+    BTreeMap<
+        Uuid,
+        (
+            Option<Aggregate>,
+            Option<Aggregate>,
+            Option<f64>,
+            Option<f64>,
+            &'static str,
+        ),
+    >,
     String,
 > {
-    let mut ids = previous.keys().chain(current.keys()).copied().collect::<Vec<_>>();
+    let mut ids = previous
+        .keys()
+        .chain(current.keys())
+        .copied()
+        .collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
 
-    Ok(ids.into_iter()
+    Ok(ids
+        .into_iter()
         .map(|id| {
             let old = previous.get(&id).copied();
             let new = current.get(&id).copied();
@@ -156,7 +170,7 @@ pub fn delta_rows(
                         return Err("quantity delta exceeds the supported numeric range".to_owned());
                     }
                     (Some(delta), Some(uncertainty), "comparable")
-                },
+                }
                 (None, Some(_)) => (None, None, "missing_previous_mapping"),
                 (Some(_), None) => (None, None, "missing_current_mapping"),
                 (None, None) => unreachable!(),

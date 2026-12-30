@@ -1,9 +1,9 @@
+mod boq;
 mod geometry;
 mod measurement;
 mod pdf;
 mod pdf_text;
 mod vector_diff;
-mod boq;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -136,7 +136,9 @@ impl IntoResponse for ApiError {
 fn db_error(error: sqlx::Error) -> ApiError {
     if let sqlx::Error::Database(ref db_err) = error {
         if db_err.code().as_deref() == Some("23503") {
-            return ApiError::not_found("the referenced project, drawing, revision, or BOQ item does not exist");
+            return ApiError::not_found(
+                "the referenced project, drawing, revision, or BOQ item does not exist",
+            );
         }
         if db_err.code().as_deref() == Some("23505") {
             return ApiError::conflict("a record with the same unique key already exists");
@@ -690,7 +692,6 @@ async fn list_revisions(
     ))
 }
 
-
 async fn create_boq_item(
     State(state): State<AppState>,
     AxumPath(project_id): AxumPath<Uuid>,
@@ -699,10 +700,14 @@ async fn create_boq_item(
     let code = request.code.trim();
     let description = request.description.trim();
     if code.is_empty() || code.len() > 64 {
-        return Err(ApiError::bad_request("BOQ item code must contain 1 to 64 characters"));
+        return Err(ApiError::bad_request(
+            "BOQ item code must contain 1 to 64 characters",
+        ));
     }
     if description.is_empty() || description.len() > 500 {
-        return Err(ApiError::bad_request("BOQ item description must contain 1 to 500 characters"));
+        return Err(ApiError::bad_request(
+            "BOQ item description must contain 1 to 500 characters",
+        ));
     }
     if !boq::valid_boq_unit(&request.unit) {
         return Err(ApiError::bad_request(
@@ -761,7 +766,9 @@ async fn create_quantity_takeoff(
     Json(request): Json<boq::CreateTakeoffRequest>,
 ) -> Result<(StatusCode, Json<boq::TakeoffResponse>), ApiError> {
     if request.assignments.is_empty() || request.assignments.len() > 10_000 {
-        return Err(ApiError::bad_request("assign between 1 and 10000 measured paths"));
+        return Err(ApiError::bad_request(
+            "assign between 1 and 10000 measured paths",
+        ));
     }
 
     let storage_path: Option<(String,)> = sqlx::query_as(
@@ -780,7 +787,9 @@ async fn create_quantity_takeoff(
         return Err(ApiError::internal());
     }
     let pdf_path = state.upload_dir.join(&storage_path);
-    let pdf_bytes = tokio::fs::read(pdf_path).await.map_err(|_| ApiError::internal())?;
+    let pdf_bytes = tokio::fs::read(pdf_path)
+        .await
+        .map_err(|_| ApiError::internal())?;
     let geometry = geometry::extract(&pdf_bytes).map_err(ApiError::bad_request)?;
     let measured = measurement::measure(
         &geometry,
@@ -790,13 +799,12 @@ async fn create_quantity_takeoff(
     )
     .map_err(ApiError::bad_request)?;
 
-    let item_rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
-        "SELECT id, code, description, unit FROM boq_items WHERE project_id = $1",
-    )
-    .bind(project_id)
-    .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
+    let item_rows: Vec<(Uuid, String, String, String)> =
+        sqlx::query_as("SELECT id, code, description, unit FROM boq_items WHERE project_id = $1")
+            .bind(project_id)
+            .fetch_all(&state.db)
+            .await
+            .map_err(db_error)?;
     let items: HashMap<Uuid, (String, String, String)> = item_rows
         .into_iter()
         .map(|(id, code, description, unit)| (id, (code, description, unit)))
@@ -804,21 +812,29 @@ async fn create_quantity_takeoff(
     let measurements: HashMap<(u32, usize), &measurement::PathMeasurement> = measured
         .pages
         .iter()
-        .flat_map(|page| page.measurements.iter().map(move |line| ((page.page_number, line.path_index), line)))
+        .flat_map(|page| {
+            page.measurements
+                .iter()
+                .map(move |line| ((page.page_number, line.path_index), line))
+        })
         .collect();
 
     let mut seen_paths = HashSet::new();
     let mut lines = Vec::with_capacity(request.assignments.len());
     for assignment in &request.assignments {
         if !seen_paths.insert((assignment.page_number, assignment.path_index)) {
-            return Err(ApiError::bad_request("a path can be assigned to only one BOQ item per takeoff"));
+            return Err(ApiError::bad_request(
+                "a path can be assigned to only one BOQ item per takeoff",
+            ));
         }
         let (code, description, item_unit) = items
             .get(&assignment.boq_item_id)
             .ok_or_else(|| ApiError::bad_request("BOQ item does not belong to this project"))?;
         let path = measurements
             .get(&(assignment.page_number, assignment.path_index))
-            .ok_or_else(|| ApiError::bad_request("assigned page/path does not exist in the source revision"))?;
+            .ok_or_else(|| {
+                ApiError::bad_request("assigned page/path does not exist in the source revision")
+            })?;
         let (value, uncertainty, source_unit) = match assignment.measurement_kind.as_str() {
             "length" => (
                 path.length,
@@ -830,12 +846,24 @@ async fn create_quantity_takeoff(
                 path.area_uncertainty,
                 format!("{}2", measured.calibration.unit),
             ),
-            _ => return Err(ApiError::bad_request("measurement_kind must be 'length' or 'area'")),
+            _ => {
+                return Err(ApiError::bad_request(
+                    "measurement_kind must be 'length' or 'area'",
+                ))
+            }
         };
-        let value = value.ok_or_else(|| ApiError::bad_request("the selected path has no supported value for this measurement kind"))?;
-        let uncertainty = uncertainty.ok_or_else(|| ApiError::bad_request("the selected path has no supported uncertainty value"))?;
-        let quantity = boq::convert_quantity(value, &source_unit, item_unit).map_err(ApiError::bad_request)?;
-        let uncertainty = boq::convert_quantity(uncertainty, &source_unit, item_unit).map_err(ApiError::bad_request)?;
+        let value = value.ok_or_else(|| {
+            ApiError::bad_request(
+                "the selected path has no supported value for this measurement kind",
+            )
+        })?;
+        let uncertainty = uncertainty.ok_or_else(|| {
+            ApiError::bad_request("the selected path has no supported uncertainty value")
+        })?;
+        let quantity =
+            boq::convert_quantity(value, &source_unit, item_unit).map_err(ApiError::bad_request)?;
+        let uncertainty = boq::convert_quantity(uncertainty, &source_unit, item_unit)
+            .map_err(ApiError::bad_request)?;
         lines.push(boq::TakeoffLineResponse {
             id: Uuid::new_v4(),
             boq_item_id: assignment.boq_item_id,
@@ -924,10 +952,17 @@ async fn load_takeoff_aggregates(
     let mut aggregates = BTreeMap::new();
     let mut metadata = HashMap::new();
     for (id, code, description, unit, quantity, uncertainty) in rows {
-        if !quantity.is_finite() || quantity < 0.0 || !uncertainty.is_finite() || uncertainty < 0.0 {
+        if !quantity.is_finite() || quantity < 0.0 || !uncertainty.is_finite() || uncertainty < 0.0
+        {
             return Err(ApiError::internal());
         }
-        aggregates.insert(id, boq::Aggregate { quantity, uncertainty });
+        aggregates.insert(
+            id,
+            boq::Aggregate {
+                quantity,
+                uncertainty,
+            },
+        );
         metadata.insert(id, (code, description, unit));
     }
     Ok((aggregates, metadata))
@@ -938,7 +973,9 @@ async fn compare_quantity_takeoffs(
     Json(request): Json<boq::QuantityDeltaRequest>,
 ) -> Result<Json<boq::QuantityDeltaResponse>, ApiError> {
     if request.previous_takeoff_id == request.current_takeoff_id {
-        return Err(ApiError::bad_request("previous and current takeoffs must be different"));
+        return Err(ApiError::bad_request(
+            "previous and current takeoffs must be different",
+        ));
     }
     let previous: Option<(Uuid, i32)> = sqlx::query_as(
         "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
@@ -961,36 +998,43 @@ async fn compare_quantity_takeoffs(
     let (current_drawing, current_number) =
         current.ok_or_else(|| ApiError::not_found("current takeoff not found"))?;
     if previous_drawing != current_drawing {
-        return Err(ApiError::bad_request("takeoffs must belong to revisions of the same drawing"));
+        return Err(ApiError::bad_request(
+            "takeoffs must belong to revisions of the same drawing",
+        ));
     }
     if previous_number >= current_number {
-        return Err(ApiError::bad_request("previous takeoff must reference an earlier drawing revision"));
+        return Err(ApiError::bad_request(
+            "previous takeoff must reference an earlier drawing revision",
+        ));
     }
 
-    let (previous_values, mut metadata) = load_takeoff_aggregates(&state.db, request.previous_takeoff_id)
-        .await?;
-    let (current_values, current_metadata) = load_takeoff_aggregates(&state.db, request.current_takeoff_id)
-        .await?;
+    let (previous_values, mut metadata) =
+        load_takeoff_aggregates(&state.db, request.previous_takeoff_id).await?;
+    let (current_values, current_metadata) =
+        load_takeoff_aggregates(&state.db, request.current_takeoff_id).await?;
     metadata.extend(current_metadata);
-    let deltas = boq::delta_rows(previous_values, current_values).map_err(|_| ApiError::internal())?;
+    let deltas =
+        boq::delta_rows(previous_values, current_values).map_err(|_| ApiError::internal())?;
     let rows = deltas
         .into_iter()
-        .map(|(id, (previous, current, quantity_delta, delta_uncertainty, status))| {
-            let (code, description, unit) = metadata.get(&id).cloned().unwrap_or_default();
-            boq::QuantityDeltaRow {
-                boq_item_id: id,
-                code,
-                description,
-                unit,
-                previous_quantity: previous.map(|value| value.quantity),
-                previous_uncertainty: previous.map(|value| value.uncertainty),
-                current_quantity: current.map(|value| value.quantity),
-                current_uncertainty: current.map(|value| value.uncertainty),
-                quantity_delta,
-                delta_uncertainty,
-                status,
-            }
-        })
+        .map(
+            |(id, (previous, current, quantity_delta, delta_uncertainty, status))| {
+                let (code, description, unit) = metadata.get(&id).cloned().unwrap_or_default();
+                boq::QuantityDeltaRow {
+                    boq_item_id: id,
+                    code,
+                    description,
+                    unit,
+                    previous_quantity: previous.map(|value| value.quantity),
+                    previous_uncertainty: previous.map(|value| value.uncertainty),
+                    current_quantity: current.map(|value| value.quantity),
+                    current_uncertainty: current.map(|value| value.uncertainty),
+                    quantity_delta,
+                    delta_uncertainty,
+                    status,
+                }
+            },
+        )
         .collect();
 
     Ok(Json(boq::QuantityDeltaResponse {
@@ -1155,7 +1199,10 @@ mod tests {
     }
 
     fn line_pdf(length: i64) -> Vec<u8> {
-        use lopdf::{content::{Content, Operation}, dictionary, Document, Object, Stream};
+        use lopdf::{
+            content::{Content, Operation},
+            dictionary, Document, Object, Stream,
+        };
 
         let mut document = Document::with_version("1.7");
         let pages_id = document.new_object_id();
@@ -1212,7 +1259,10 @@ mod tests {
         id
     }
 
-    fn json_request(uri: &str, payload: serde_json::Value) -> axum::http::Request<axum::body::Body> {
+    fn json_request(
+        uri: &str,
+        payload: serde_json::Value,
+    ) -> axum::http::Request<axum::body::Body> {
         axum::http::Request::builder()
             .method("POST")
             .uri(uri)
@@ -1242,21 +1292,19 @@ mod tests {
         let state = test_state().await;
         let upload_dir = state.upload_dir.clone();
         let db = state.db.clone();
-        let (project_id,): (Uuid,) = sqlx::query_as(
-            "INSERT INTO projects (name) VALUES ($1) RETURNING id",
-        )
-        .bind(format!("BOQ integration {}", Uuid::new_v4()))
-        .fetch_one(&db)
-        .await
-        .unwrap();
-        let (drawing_id,): (Uuid,) = sqlx::query_as(
-            "INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id",
-        )
-        .bind(project_id)
-        .bind("Takeoff integration")
-        .fetch_one(&db)
-        .await
-        .unwrap();
+        let (project_id,): (Uuid,) =
+            sqlx::query_as("INSERT INTO projects (name) VALUES ($1) RETURNING id")
+                .bind(format!("BOQ integration {}", Uuid::new_v4()))
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        let (drawing_id,): (Uuid,) =
+            sqlx::query_as("INSERT INTO drawings (project_id, name) VALUES ($1, $2) RETURNING id")
+                .bind(project_id)
+                .bind("Takeoff integration")
+                .fetch_one(&db)
+                .await
+                .unwrap();
         let revision_one = add_test_revision(&state, drawing_id, 10).await;
         let revision_two = add_test_revision(&state, drawing_id, 15).await;
         let app = build_app(state.clone());

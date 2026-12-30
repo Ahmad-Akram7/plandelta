@@ -12,6 +12,10 @@ type ApiError = {
 };
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const API_BASE_URL = import.meta.env.DEV
+  ? ""
+  : (import.meta.env.VITE_API_BASE_URL?.replace(/\\/$/, "") ?? "");
+const API_AVAILABLE = import.meta.env.DEV || Boolean(API_BASE_URL);
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -63,7 +67,7 @@ export default function App() {
     form.append("file", file);
 
     try {
-      const response = await fetch("/api/v1/drawings", {
+      const response = await fetch(`${API_BASE_URL}/api/v1/drawings`, {
         method: "POST",
         body: form,
       });
@@ -169,15 +173,17 @@ export default function App() {
 
         <div className="upload-actions">
           <span className="privacy-note">
-            Original file retained. No drawing measurements are inferred.
+            {API_AVAILABLE
+              ? "Original file retained. No drawing measurements are inferred."
+              : "Live upload is not connected on this deployment yet."}
           </span>
           <button
             className="primary-button"
             type="button"
             onClick={uploadDrawing}
-            disabled={!file || uploading}
+            disabled={!file || uploading || !API_AVAILABLE}
           >
-            {uploading ? "Uploading…" : "Upload drawing"}
+            {uploading ? "Uploading…" : API_AVAILABLE ? "Upload drawing" : "Upload unavailable"}
             {!uploading && <span aria-hidden="true">↗</span>}
           </button>
         </div>

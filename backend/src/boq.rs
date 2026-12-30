@@ -157,7 +157,7 @@ pub fn delta_rows(
     ids.sort_unstable();
     ids.dedup();
 
-    Ok(ids
+    ids
         .into_iter()
         .map(|id| {
             let old = previous.get(&id).copied();
@@ -175,9 +175,9 @@ pub fn delta_rows(
                 (Some(_), None) => (None, None, "missing_current_mapping"),
                 (None, None) => unreachable!(),
             };
-            (id, (old, new, delta, uncertainty, status))
+            Ok((id, (old, new, delta, uncertainty, status)))
         })
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
@@ -231,7 +231,7 @@ mod tests {
                 uncertainty: 0.25,
             },
         )]);
-        let row = delta_rows(previous, current).remove(&id).unwrap();
+        let row = delta_rows(previous, current).unwrap().remove(&id).unwrap();
         assert_eq!(row.2, Some(-2.0));
         assert_eq!(row.3, Some(0.75));
         assert_eq!(row.4, "comparable");

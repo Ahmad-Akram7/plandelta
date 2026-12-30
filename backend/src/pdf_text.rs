@@ -168,15 +168,15 @@ mod tests {
 
     #[test]
     fn extracts_text_using_inherited_page_resources() {
-        let mut document = Document::with_version("1.7");
-        let font_id = document.add_object(dictionary! {
-            "Type" => "Font",
-            "Subtype" => "Type1",
-            "BaseFont" => "Helvetica",
-        });
         let result = extract(&pdf_with_inherited_fonts(
             text_operations(),
-            dictionary! { "F1" => font_id },
+            dictionary! {
+                "F1" => dictionary! {
+                    "Type" => "Font",
+                    "Subtype" => "Type1",
+                    "BaseFont" => "Helvetica",
+                },
+            },
         ))
         .unwrap();
         assert_eq!(result.pages[0].status, "decoded");
@@ -190,8 +190,6 @@ mod tests {
 
     #[test]
     fn reports_undecodable_font_resources() {
-        let mut document = Document::with_version("1.7");
-        let bad_font_id = document.add_object(dictionary! { "Type" => "NotFont" });
         let operations = vec![
             Operation::new("BT", vec![]),
             Operation::new("Tf", vec!["Fbad".into(), 12.into()]),
@@ -200,7 +198,7 @@ mod tests {
         ];
         let result = extract(&pdf_with_inherited_fonts(
             operations,
-            dictionary! { "Fbad" => bad_font_id },
+            dictionary! { "Fbad" => dictionary! { "Type" => "NotFont" } },
         ))
         .unwrap();
         assert_eq!(result.pages[0].status, "undecodable");
@@ -212,13 +210,6 @@ mod tests {
 
     #[test]
     fn reports_partial_text_when_a_font_cannot_be_decoded() {
-        let mut document = Document::with_version("1.7");
-        let good_font_id = document.add_object(dictionary! {
-            "Type" => "Font",
-            "Subtype" => "Type1",
-            "BaseFont" => "Helvetica",
-        });
-        let bad_font_id = document.add_object(dictionary! { "Type" => "NotFont" });
         let operations = vec![
             Operation::new("BT", vec![]),
             Operation::new("Tf", vec!["F1".into(), 12.into()]),
@@ -229,7 +220,14 @@ mod tests {
         ];
         let result = extract(&pdf_with_inherited_fonts(
             operations,
-            dictionary! { "F1" => good_font_id, "Fbad" => bad_font_id },
+            dictionary! {
+                "F1" => dictionary! {
+                    "Type" => "Font",
+                    "Subtype" => "Type1",
+                    "BaseFont" => "Helvetica",
+                },
+                "Fbad" => dictionary! { "Type" => "NotFont" },
+            },
         ))
         .unwrap();
         assert_eq!(result.pages[0].status, "partial");

@@ -125,8 +125,8 @@ fn page_box(document: &Document, page_id: (u32, u16), key: &[u8]) -> Result<[f64
     };
     let mut result = [0.0; 4];
     for (index, value) in values.iter().enumerate() {
-        result[index] =
-            object_number(value).ok_or_else(|| "PDF page box must contain four numbers".to_owned())?;
+        result[index] = object_number(value)
+            .ok_or_else(|| "PDF page box must contain four numbers".to_owned())?;
     }
     Ok(result)
 }

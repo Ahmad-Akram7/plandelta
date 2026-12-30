@@ -1034,13 +1034,20 @@ async fn create_quantity_takeoff(
 
 async fn get_quantity_takeoff(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     AxumPath(takeoff_id): AxumPath<Uuid>,
 ) -> Result<Json<boq::TakeoffResponse>, ApiError> {
     let header: Option<(Uuid, f64, String, f64, String)> = sqlx::query_as(
-        "SELECT revision_id, units_per_pdf_point, calibration_unit, scale_uncertainty_percent, geometry_coverage
-         FROM quantity_takeoffs WHERE id = $1",
+        "SELECT t.revision_id, t.units_per_pdf_point, t.calibration_unit,
+                t.scale_uncertainty_percent, t.geometry_coverage
+         FROM quantity_takeoffs t
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE t.id = $1 AND p.organization_id = $2",
     )
     .bind(takeoff_id)
+    .bind(organization.id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
@@ -1054,7 +1061,8 @@ async fn get_quantity_takeoff(
     let rows: Vec<TakeoffLineRow> = sqlx::query_as(
         "SELECT l.id, l.boq_item_id, i.code, i.description, l.page_number, l.path_index,
                 l.measurement_kind, l.quantity, l.uncertainty, l.unit
-         FROM quantity_takeoff_lines l JOIN boq_items i ON i.id = l.boq_item_id
+         FROM quantity_takeoff_lines l
+         JOIN boq_items i ON i.id = l.boq_item_id
          WHERE l.takeoff_id = $1 ORDER BY l.page_number, l.path_index",
     )
     .bind(takeoff_id)
@@ -1106,6 +1114,7 @@ async fn get_quantity_takeoff(
 async fn load_takeoff_aggregates(
     db: &PgPool,
     takeoff_id: Uuid,
+    organization_id: Uuid,
 ) -> Result<
     (
         BTreeMap<Uuid, boq::Aggregate>,
@@ -1117,10 +1126,15 @@ async fn load_takeoff_aggregates(
         "SELECT l.boq_item_id, i.code, i.description, i.unit,
                 SUM(l.quantity)::DOUBLE PRECISION, SUM(l.uncertainty)::DOUBLE PRECISION
          FROM quantity_takeoff_lines l JOIN boq_items i ON i.id = l.boq_item_id
-         WHERE l.takeoff_id = $1
+         JOIN quantity_takeoffs t ON t.id = l.takeoff_id
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE l.takeoff_id = $1 AND p.organization_id = $2
          GROUP BY l.boq_item_id, i.code, i.description, i.unit",
     )
     .bind(takeoff_id)
+    .bind(organization_id)
     .fetch_all(db)
     .await
     .map_err(db_error)?;
@@ -1145,6 +1159,7 @@ async fn load_takeoff_aggregates(
 
 async fn compare_quantity_takeoffs(
     State(state): State<AppState>,
+    Extension(organization): Extension<OrganizationContext>,
     Json(request): Json<boq::QuantityDeltaRequest>,
 ) -> Result<Json<boq::QuantityDeltaResponse>, ApiError> {
     if request.previous_takeoff_id == request.current_takeoff_id {
@@ -1154,9 +1169,13 @@ async fn compare_quantity_takeoffs(
     }
     let previous: Option<(Uuid, i32)> = sqlx::query_as(
         "SELECT r.drawing_id, r.revision_number FROM quantity_takeoffs t
-         JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
+         JOIN revisions r ON r.id = t.revision_id
+         JOIN drawings d ON d.id = r.drawing_id
+         JOIN projects p ON p.id = d.project_id
+         WHERE t.id = $1 AND p.organization_id = $2",
     )
     .bind(request.previous_takeoff_id)
+    .bind(organization.id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
@@ -1165,6 +1184,7 @@ async fn compare_quantity_takeoffs(
          JOIN revisions r ON r.id = t.revision_id WHERE t.id = $1",
     )
     .bind(request.current_takeoff_id)
+    .bind(organization.id)
     .fetch_optional(&state.db)
     .await
     .map_err(db_error)?;
@@ -1184,9 +1204,9 @@ async fn compare_quantity_takeoffs(
     }
 
     let (previous_values, mut metadata) =
-        load_takeoff_aggregates(&state.db, request.previous_takeoff_id).await?;
+        load_takeoff_aggregates(&state.db, request.previous_takeoff_id, organization.id).await?;
     let (current_values, current_metadata) =
-        load_takeoff_aggregates(&state.db, request.current_takeoff_id).await?;
+        load_takeoff_aggregates(&state.db, request.current_takeoff_id, organization.id).await?;
     metadata.extend(current_metadata);
     let deltas =
         boq::delta_rows(previous_values, current_values).map_err(|_| ApiError::internal())?;

@@ -131,6 +131,9 @@ pub fn extract(bytes: &[u8]) -> Result<GeometryDocument, String> {
         for path in &mut extracted {
             for segment in &mut path.segments {
                 transform_segment(segment, page_matrix);
+                if !segment_coordinates_are_finite(segment) {
+                    return Err(format!("page {n} contains non-finite path coordinates"));
+                }
             }
         }
 
@@ -197,6 +200,18 @@ fn paths(ops: &[Operation]) -> Result<PathExtraction, String> {
             .map(num)
             .collect::<Option<_>>()
             .unwrap_or_default();
+        let expected_operands = match op.operator.as_str() {
+            "cm" => Some(6),
+            "m" | "l" => Some(2),
+            "c" => Some(6),
+            "v" | "y" | "re" => Some(4),
+            _ => None,
+        };
+        if let Some(expected) = expected_operands {
+            if v.len() != expected || v.iter().any(|value| !value.is_finite()) {
+                return Err(format!("invalid operands for PDF operator {}", op.operator));
+            }
+        }
 
         match op.operator.as_str() {
             "q" => stack.push(m),
@@ -214,6 +229,9 @@ fn paths(ops: &[Operation]) -> Result<PathExtraction, String> {
                 subpath_start = Some(point);
             }
             "l" if v.len() == 2 => {
+                if current_point.is_none() {
+                    return Err("line operator l has no current point".to_owned());
+                }
                 let point = m.point(v[0], v[1]);
                 cur.push(PathSegment::LineTo {
                     x: point.0,
@@ -222,6 +240,9 @@ fn paths(ops: &[Operation]) -> Result<PathExtraction, String> {
                 current_point = Some(point);
             }
             "c" if v.len() == 6 => {
+                if current_point.is_none() {
+                    return Err("curve operator c has no current point".to_owned());
+                }
                 let p1 = m.point(v[0], v[1]);
                 let p2 = m.point(v[2], v[3]);
                 let p3 = m.point(v[4], v[5]);
@@ -250,6 +271,9 @@ fn paths(ops: &[Operation]) -> Result<PathExtraction, String> {
                 current_point = Some(p3);
             }
             "y" if v.len() == 4 => {
+                if current_point.is_none() {
+                    return Err("curve operator y has no current point".to_owned());
+                }
                 let p1 = m.point(v[0], v[1]);
                 let p3 = m.point(v[2], v[3]);
                 cur.push(PathSegment::CurveTo {
@@ -317,6 +341,10 @@ fn paths(ops: &[Operation]) -> Result<PathExtraction, String> {
         }
     }
 
+    if !stack.is_empty() {
+        return Err("unbalanced graphics state".to_owned());
+    }
+
     Ok(PathExtraction {
         paths: out,
         unsupported_operators,
@@ -378,6 +406,25 @@ fn page_space_matrix(b: [f64; 4], rotation: i64) -> Matrix {
         180 => Matrix([-1.0, 0.0, 0.0, 1.0, urx, -lly]),
         270 => Matrix([0.0, -1.0, -1.0, 0.0, ury, urx]),
         _ => unreachable!("rotation is validated before use"),
+    }
+}
+
+fn segment_coordinates_are_finite(segment: &PathSegment) -> bool {
+    match segment {
+        PathSegment::MoveTo { x, y } | PathSegment::LineTo { x, y } => {
+            x.is_finite() && y.is_finite()
+        }
+        PathSegment::CurveTo {
+            x1,
+            y1,
+            x2,
+            y2,
+            x3,
+            y3,
+        } => [*x1, *y1, *x2, *y2, *x3, *y3]
+            .iter()
+            .all(|value| value.is_finite()),
+        PathSegment::Close => true,
     }
 }
 
@@ -497,6 +544,50 @@ mod tests {
             g.pages[0].unsupported_geometry_operators,
             vec!["Do".to_owned(), "w".to_owned()]
         );
+    }
+
+    #[test]
+    fn rejects_invalid_path_operand_arity() {
+        let result = extract(&sample(vec![
+            Operation::new("m", vec![10.into()]),
+            Operation::new("S", vec![]),
+        ]));
+        assert!(result
+            .unwrap_err()
+            .contains("invalid operands for PDF operator m"));
+    }
+
+    #[test]
+    fn rejects_line_and_curve_commands_without_current_point() {
+        let line = extract(&sample(vec![
+            Operation::new("l", vec![10.into(), 20.into()]),
+            Operation::new("S", vec![]),
+        ]));
+        assert!(line
+            .unwrap_err()
+            .contains("line operator l has no current point"));
+
+        let curve = extract(&sample(vec![
+            Operation::new(
+                "c",
+                vec![1.into(), 2.into(), 3.into(), 4.into(), 5.into(), 6.into()],
+            ),
+            Operation::new("S", vec![]),
+        ]));
+        assert!(curve
+            .unwrap_err()
+            .contains("curve operator c has no current point"));
+    }
+
+    #[test]
+    fn rejects_unbalanced_graphics_state() {
+        let result = extract(&sample(vec![
+            Operation::new("q", vec![]),
+            Operation::new("m", vec![1.into(), 2.into()]),
+            Operation::new("l", vec![3.into(), 4.into()]),
+            Operation::new("S", vec![]),
+        ]));
+        assert_eq!(result.unwrap_err(), "unbalanced graphics state");
     }
 
     #[test]

@@ -127,6 +127,7 @@ mod tests {
     fn pdf_with_inherited_fonts(operations: Vec<Operation>, fonts: lopdf::Dictionary) -> Vec<u8> {
         let mut document = Document::with_version("1.7");
         let pages_id = document.new_object_id();
+        let resources_id = document.add_object(dictionary! { "Font" => fonts });
         let content_id = document.add_object(Stream::new(
             dictionary! {},
             Content { operations }.encode().unwrap(),
@@ -143,7 +144,7 @@ mod tests {
                 "Type" => "Pages",
                 "Kids" => vec![page_id.into()],
                 "Count" => 1,
-                "Resources" => dictionary! { "Font" => fonts },
+                "Resources" => resources_id,
             }),
         );
         let catalog_id = document.add_object(dictionary! {

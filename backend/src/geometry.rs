@@ -28,8 +28,14 @@ pub struct VectorPath {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PathSegment {
-    MoveTo { x: f64, y: f64 },
-    LineTo { x: f64, y: f64 },
+    MoveTo {
+        x: f64,
+        y: f64,
+    },
+    LineTo {
+        x: f64,
+        y: f64,
+    },
     CurveTo {
         x1: f64,
         y1: f64,
@@ -146,9 +152,7 @@ pub fn extract(bytes: &[u8]) -> Result<GeometryDocument, String> {
 /// Rejects non-finite values and anything that is not an exact multiple of 90.
 fn validate_rotation(page_number: u32, raw: f64) -> Result<i64, String> {
     if !raw.is_finite() {
-        return Err(format!(
-            "page {page_number} has non-finite rotation {raw}"
-        ));
+        return Err(format!("page {page_number} has non-finite rotation {raw}"));
     }
     if raw.fract() != 0.0 {
         return Err(format!(
@@ -279,8 +283,7 @@ fn page_box_optional(
 
 fn page_box(doc: &Document, id: (u32, u16), key: &[u8]) -> Result<[f64; 4], String> {
     let label = String::from_utf8_lossy(key);
-    page_box_optional(doc, id, key)?
-        .ok_or_else(|| format!("missing {label}"))
+    page_box_optional(doc, id, key)?.ok_or_else(|| format!("missing {label}"))
 }
 
 fn page_space_matrix(b: [f64; 4], rotation: i64) -> Matrix {
@@ -438,10 +441,22 @@ mod tests {
         // (x, y) -> (x + w, y) -> (x + w, y + h) -> (x, y + h).
         // After the page matrix (rotation 0, MediaBox [0,0,200,100]) they are
         // mapped to (x, 100 - y).
-        assert!(matches!(segments[0], PathSegment::MoveTo { x: 5.0, y: 94.0 }));
-        assert!(matches!(segments[1], PathSegment::LineTo { x: 3.0, y: 94.0 }));
-        assert!(matches!(segments[2], PathSegment::LineTo { x: 3.0, y: 97.0 }));
-        assert!(matches!(segments[3], PathSegment::LineTo { x: 5.0, y: 97.0 }));
+        assert!(matches!(
+            segments[0],
+            PathSegment::MoveTo { x: 5.0, y: 94.0 }
+        ));
+        assert!(matches!(
+            segments[1],
+            PathSegment::LineTo { x: 3.0, y: 94.0 }
+        ));
+        assert!(matches!(
+            segments[2],
+            PathSegment::LineTo { x: 3.0, y: 97.0 }
+        ));
+        assert!(matches!(
+            segments[3],
+            PathSegment::LineTo { x: 5.0, y: 97.0 }
+        ));
         assert!(matches!(segments[4], PathSegment::Close));
     }
 
@@ -495,10 +510,22 @@ mod tests {
         // With rotation 90, page matrix = [0, 1, 1, 0, -lly, -llx].
         // For MediaBox [0,0,200,100]: llx=0, lly=0, so (x,y) -> (y, x).
         let segments = &page.paths[0].segments;
-        assert!(matches!(segments[0], PathSegment::MoveTo { x: 20.0, y: 10.0 }));
-        assert!(matches!(segments[1], PathSegment::LineTo { x: 20.0, y: 40.0 }));
-        assert!(matches!(segments[2], PathSegment::LineTo { x: 60.0, y: 40.0 }));
-        assert!(matches!(segments[3], PathSegment::LineTo { x: 60.0, y: 10.0 }));
+        assert!(matches!(
+            segments[0],
+            PathSegment::MoveTo { x: 20.0, y: 10.0 }
+        ));
+        assert!(matches!(
+            segments[1],
+            PathSegment::LineTo { x: 20.0, y: 40.0 }
+        ));
+        assert!(matches!(
+            segments[2],
+            PathSegment::LineTo { x: 60.0, y: 40.0 }
+        ));
+        assert!(matches!(
+            segments[3],
+            PathSegment::LineTo { x: 60.0, y: 10.0 }
+        ));
         assert!(matches!(segments[4], PathSegment::Close));
     }
 }

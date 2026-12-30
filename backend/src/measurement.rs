@@ -50,6 +50,27 @@ pub fn measure(
         .map(|page| measure_page(page, units_per_pdf_point, scale_uncertainty_percent))
         .collect::<Vec<_>>();
 
+    if pages.iter().flat_map(|page| &page.measurements).any(|measurement| {
+        [measurement.length, measurement.length_uncertainty, measurement.area, measurement.area_uncertainty]
+            .into_iter()
+            .flatten()
+            .any(|value| !value.is_finite())
+    }) {
+        return Err("measurement overflowed the supported numeric range".to_owned());
+    }
+
+    if document.pages.iter().flat_map(|page| &page.paths).flat_map(|path| &path.segments).any(|segment| {
+        match segment {
+            PathSegment::MoveTo { x, y } | PathSegment::LineTo { x, y } => !x.is_finite() || !y.is_finite(),
+            PathSegment::CurveTo { x1, y1, x2, y2, x3, y3 } => {
+                !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite() || !x3.is_finite() || !y3.is_finite()
+            }
+            PathSegment::Close => false,
+        }
+    }) {
+        return Err("geometry contains non-finite coordinates".to_owned());
+    }
+
     Ok(MeasurementReport {
         page_count: pages.len(),
         calibration: Calibration {
@@ -67,7 +88,10 @@ fn validate_calibration(
     unit: &str,
     scale_uncertainty_percent: f64,
 ) -> Result<(), String> {
-    if !units_per_pdf_point.is_finite() || units_per_pdf_point <= 0.0 {
+    if !units_per_pdf_point.is_finite()
+        || units_per_pdf_point <= 0.0
+        || !(units_per_pdf_point * units_per_pdf_point).is_finite()
+    {
         return Err("units_per_pdf_point must be a finite positive number".to_owned());
     }
     if !matches!(unit, "mm" | "cm" | "m" | "in" | "ft") {

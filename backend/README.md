@@ -61,12 +61,13 @@ ID, drawing ID, revision number, original filename, byte count, and
 `uploaded_unprocessed` status. Files are stored under a server-generated UUID
 filename; the supplied filename is never used as a path.
 
-## PDF inspection and geometry
+## PDF inspection, geometry, and text
 
 - `POST /api/v1/pdf/inspect`: page metadata and decoded content-stream operators.
 - `POST /api/v1/pdf/geometry`: extracted path geometry in a normalized page coordinate system.
+- `POST /api/v1/pdf/text`: decoded text chunks grouped by page, with undecodable chunks reported separately.
 
-Both endpoints accept one multipart PDF field named `file`.
+All three endpoints accept one multipart PDF field named `file`. Text extraction reports `no_text` when no text can be extracted; this does not prove the page is visually blank. Scanned pages and text converted to vector outlines are not extracted as text.
 
 ## Vector PDF inspection
 
@@ -84,8 +85,9 @@ mapping are not performed.
 Coordinates and operands remain in PDF user space. Graphics-state matrices are
 preserved as operators but are not applied to transform path coordinates into
 page space. This is extraction groundwork, not yet a geometric diff engine or
-a reliable measurement system. The parser caps inspection at 500 pages and
-100,000 decoded operators per document.
+a reliable measurement system. Inspection and geometry cap documents at 500 pages and 100,000 decoded page-content
+operators. Text extraction applies the same page and operator limits, plus a
+32 MiB decompressed-content budget per page (including Form XObject content).
 
 ## Current limits and security
 
@@ -94,7 +96,7 @@ drawing comparison, rendering, or measurement engine. A PDF header check is
 only a format sanity check and does not establish that a file is valid, safe to
 render, or free of malicious content. The inspection endpoint passes uploaded
 PDF bytes to a PDF parsing library, so parsing untrusted files expands the
-attack surface even though page and operator limits are enforced.
+attack surface even though page, operator, and decompressed-content limits are enforced.
 
 Authentication, organization isolation, malware scanning, and PDF
 normalization are not implemented. Do not expose this service to the public

@@ -1,7 +1,4 @@
-use lopdf::{
-    content::{Content, Operation},
-    dictionary, Document, Object, Stream,
-};
+use lopdf::{content::Operation, dictionary, Document, Object, Stream};
 use serde::Serialize;
 
 const MAX_PAGES: usize = 500;
@@ -94,24 +91,21 @@ pub fn extract(bytes: &[u8]) -> Result<PdfTextDocument, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lopdf::content::Content;
 
-    fn one_page_pdf(operations: Vec<Operation>, resources: Option<lopdf::Dictionary>) -> Vec<u8> {
+    fn one_page_pdf(operations: Vec<Operation>) -> Vec<u8> {
         let mut document = Document::with_version("1.7");
         let pages_id = document.new_object_id();
         let content_id = document.add_object(Stream::new(
             dictionary! {},
             Content { operations }.encode().unwrap(),
         ));
-        let mut page = dictionary! {
+        let page_id = document.add_object(dictionary! {
             "Type" => "Page",
             "Parent" => pages_id,
             "MediaBox" => vec![0.into(), 0.into(), 200.into(), 100.into()],
             "Contents" => content_id,
-        };
-        if let Some(resources) = resources {
-            page.set("Resources", resources);
-        }
-        let page_id = document.add_object(page);
+        });
         document.objects.insert(
             pages_id,
             Object::Dictionary(dictionary! {
@@ -191,7 +185,7 @@ mod tests {
 
     #[test]
     fn reports_pages_without_extractable_text() {
-        let result = extract(&one_page_pdf(Vec::new(), None)).unwrap();
+        let result = extract(&one_page_pdf(Vec::new())).unwrap();
         assert_eq!(result.pages[0].status, "no_text");
         assert!(result.pages[0].chunks.is_empty());
     }
@@ -201,7 +195,7 @@ mod tests {
         let operations = (0..=MAX_OPERATIONS)
             .map(|_| Operation::new("q", vec![]))
             .collect();
-        let error = extract(&one_page_pdf(operations, None)).unwrap_err();
+        let error = extract(&one_page_pdf(operations)).unwrap_err();
         assert!(error.contains("operator text extraction limit"));
     }
 

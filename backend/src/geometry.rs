@@ -84,11 +84,18 @@ fn paths(ops:&[Operation])->Result<Vec<VectorPath>,String>{
 fn inherited(doc:&Document,id:(u32,u16),key:&[u8])->lopdf::Result<Object>{
  let mut current=id;for _ in 0..32{let d=doc.get_dictionary(current)?;if let Ok(v)=d.get_deref(key,doc){return Ok(v.clone())}current=d.get(b"Parent")?.as_reference()?}Err(lopdf::Error::ObjectNotFound)
 }
-fn page_box(doc:&Document,id:(u32,u16))->Result<[f64;4],String>{
- let o=inherited(doc,id,b"MediaBox").map_err(|_|"missing MediaBox")?;
- let a=match o{Object::Array(a)if a.len()==4=>a,_=>return Err("invalid MediaBox".into())};
- let v:Vec<f64>=a.iter().map(num).collect::<Option<_>>().ok_or("invalid MediaBox")?;
- Ok([v[0],v[1],v[2],v[3]])
+fn page_box(doc: &Document, id: (u32, u16), key: &[u8]) -> Result<[f64; 4], String> {
+ let label = String::from_utf8_lossy(key);
+ let o = inherited(doc, id, key).map_err(|_| format!("missing {label}"))?;
+ let a = match o {
+  Object::Array(a) if a.len() == 4 => a,
+  _ => return Err(format!("invalid {label}")),
+ };
+ let v: Vec<f64> = a.iter().map(num).collect::<Option<_>>().ok_or_else(|| format!("invalid {label}"))?;
+ if v.iter().any(|x| !x.is_finite()) || v[2] <= v[0] || v[3] <= v[1] {
+  return Err(format!("invalid {label} bounds"));
+ }
+ Ok([v[0], v[1], v[2], v[3]])
 }
 fn page_space_matrix(b: [f64; 4], rotation: i64) -> Matrix {
  let [llx, lly, urx, ury] = b;
@@ -119,3 +126,18 @@ mod tests{
  #[test]fn transforms_path_points(){let g=extract(&sample(vec![Operation::new("cm",vec![2.into(),0.into(),0.into(),2.into(),10.into(),5.into()]),Operation::new("m",vec![1.into(),2.into()]),Operation::new("l",vec![3.into(),4.into()]),Operation::new("S",vec![])])).unwrap();assert!(matches!(g.pages[0].paths[0].segments[0],PathSegment::MoveTo{x:12.,y:9.}));assert!(matches!(g.pages[0].paths[0].segments[1],PathSegment::LineTo{x:16.,y:13.}));}
  #[test]fn expands_rectangles(){let g=extract(&sample(vec![Operation::new("re",vec![1.into(),2.into(),3.into(),4.into()]),Operation::new("f",vec![])])).unwrap();assert_eq!(g.pages[0].paths[0].segments.len(),5);}
 }
+ #[test]
+ fn crop_box_top_left_origin_is_normalized() {
+  let matrix = page_space_matrix([10.0, 20.0, 210.0, 120.0], 0);
+  assert_eq!(matrix.point(10.0, 120.0), (0.0, 0.0));
+  assert_eq!(matrix.point(210.0, 20.0), (200.0, 100.0));
+ }
+ #[test]
+ fn rotations_map_crop_box_corners_to_positive_page_space() {
+  let b = [10.0, 20.0, 210.0, 120.0];
+  assert_eq!(page_space_matrix(b, 90).point(10.0, 20.0), (0.0, 0.0));
+  assert_eq!(page_space_matrix(b, 90).point(210.0, 120.0), (100.0, 200.0));
+  assert_eq!(page_space_matrix(b, 180).point(210.0, 20.0), (0.0, 0.0));
+  assert_eq!(page_space_matrix(b, 270).point(210.0, 120.0), (0.0, 0.0));
+ }
+

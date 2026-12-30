@@ -1,6 +1,0 @@
-[workspace]
-members = [
-    "backend",
-    "experiments/rust-region-benchmark",
-]
-resolver = "2"

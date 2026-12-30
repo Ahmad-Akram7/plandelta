@@ -127,7 +127,7 @@ fn unit_factor(unit: &str) -> Option<(f64, bool)> {
     Some((factor, area))
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aggregate {
     pub quantity: f64,
     pub uncertainty: f64,

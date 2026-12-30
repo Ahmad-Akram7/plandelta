@@ -1131,7 +1131,6 @@ async fn compare_quantity_takeoffs(
     }))
 }
 
-
 async fn create_boq_item_rate(
     State(state): State<AppState>,
     AxumPath((project_id, boq_item_id)): AxumPath<(Uuid, Uuid)>,

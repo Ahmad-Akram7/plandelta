@@ -66,6 +66,7 @@ filename; the supplied filename is never used as a path.
 - `POST /api/v1/pdf/inspect`: page metadata and decoded content-stream operators.
 - `POST /api/v1/pdf/geometry`: limited extracted path geometry in a normalized page coordinate system, plus unsupported geometry-semantics metadata.
 - `POST /api/v1/pdf/text`: decoded page-stream text chunks grouped by page, with undecodable chunks reported separately.
+- `POST /api/v1/pdf/vector-diff`: compares extracted path signatures between two PDF revisions. Multipart fields are `previous` and `current`.
 
 All three endpoints accept one multipart PDF field named `file`. Text extraction reports `no_text` when no text can be extracted; this does not prove the page is visually blank. Scanned pages, text converted to vector outlines, and text inside Form XObjects are not extracted by the current lopdf 0.38 implementation.
 
@@ -106,3 +107,27 @@ Authentication, organization isolation, malware scanning, and PDF
 normalization are not implemented. Do not expose this service to the public
 internet or upload confidential drawings to an exposed instance until those
 controls and appropriate resource isolation are in place.
+
+
+### Vector path comparison
+
+Example:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/v1/pdf/vector-diff \
+  -F 'previous=@revision-a.pdf' \
+  -F 'current=@revision-b.pdf'
+```
+
+The response lists added, removed, and unchanged path counts per page, along
+with unsupported-operator inventories for both inputs. Paths match only when
+their paint operator and ordered segment sequence match after coordinates are
+rounded to 0.1 PDF-point bins. Page count, page order, rotation, and normalized
+dimensions must agree. A moved or reshaped path appears as one removal and one
+addition. This is not a geometric registration algorithm.
+
+The result always declares geometry coverage as partial. Form XObjects are not
+traversed, and clipping, stroke, color, shading, and other unsupported graphics
+semantics are not compared. Treat results as candidate changes requiring
+drawing review, not as engineering approval, measurements, or BOQ quantities.
+Each PDF is limited to 25 MiB; the request accepts two PDFs.

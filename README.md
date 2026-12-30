@@ -65,3 +65,20 @@ It uses lopdf's inherited page-resource and font-encoding support. Each page
 reports decoded chunks separately from undecodable chunks. The current lopdf
 0.38 implementation does not traverse Form XObjects. Text coordinates, bounding
 boxes, and quantity measurements are not provided by this endpoint.
+
+
+### Limited vector path comparison
+
+The backend exposes `POST /api/v1/pdf/vector-diff`. Send two multipart PDF
+fields named `previous` and `current`. The endpoint compares extracted path
+sequences on corresponding pages, matching identical path signatures after
+rounding coordinates to 0.1 PDF-point bins. It reports added, removed, and
+unchanged paths plus unsupported-operator coverage from both revisions.
+
+The comparison rejects different page counts, page ordering, page rotations,
+or materially different normalized page dimensions. A moved or reshaped path
+is represented as a removal plus an addition; this phase does not perform
+geometric registration or infer semantic object identity. Coverage remains
+partial: Form XObjects and unsupported clipping, stroke, color, and other
+graphics semantics are not compared. This is a candidate-change inventory,
+not engineering approval or a measurement/BOQ result.

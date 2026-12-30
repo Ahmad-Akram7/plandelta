@@ -1,6 +1,7 @@
 mod geometry;
 mod pdf;
 mod pdf_text;
+mod vector_diff;
 
 use std::{env, path::Path, path::PathBuf};
 
@@ -148,6 +149,76 @@ async fn extract_pdf_text(
     let (_filename, bytes) = extract_single_pdf(multipart).await?;
     let result = pdf_text::extract(&bytes).map_err(ApiError::bad_request)?;
     Ok(Json(result))
+}
+
+async fn compare_vector_geometry(
+    multipart: Multipart,
+) -> Result<Json<vector_diff::VectorComparison>, ApiError> {
+    let (previous, current) = extract_comparison_pdfs(multipart).await?;
+    let result = vector_diff::compare(&previous, &current).map_err(ApiError::bad_request)?;
+    Ok(Json(result))
+}
+
+async fn extract_comparison_pdfs(
+    mut multipart: Multipart,
+) -> Result<(axum::body::Bytes, axum::body::Bytes), ApiError> {
+    let mut previous = None;
+    let mut current = None;
+
+    while let Some(field) = multipart.next_field().await.map_err(|error| {
+        let status = error.status();
+        ApiError {
+            status,
+            message: if status == StatusCode::PAYLOAD_TOO_LARGE {
+                "request exceeds the upload limit".to_owned()
+            } else {
+                "invalid multipart request".to_owned()
+            },
+        }
+    })? {
+        let name = field.name().unwrap_or("").to_owned();
+        if name != "previous" && name != "current" {
+            return Err(ApiError::bad_request(
+                "send exactly two PDF fields named 'previous' and 'current'",
+            ));
+        }
+        if (name == "previous" && previous.is_some()) || (name == "current" && current.is_some()) {
+            return Err(ApiError::bad_request(
+                "each PDF field must be supplied once",
+            ));
+        }
+        let filename = field
+            .file_name()
+            .ok_or_else(|| ApiError::bad_request("each PDF must have a filename"))?
+            .to_owned();
+        let bytes = field.bytes().await.map_err(|error| {
+            let status = error.status();
+            ApiError {
+                status,
+                message: if status == StatusCode::PAYLOAD_TOO_LARGE {
+                    "request exceeds the upload limit".to_owned()
+                } else {
+                    "could not read uploaded PDF".to_owned()
+                },
+            }
+        })?;
+        if bytes.len() > MAX_UPLOAD_BYTES {
+            return Err(ApiError::payload_too_large());
+        }
+        validate_pdf(&filename, &bytes).map_err(ApiError::bad_request)?;
+        if name == "previous" {
+            previous = Some(bytes);
+        } else {
+            current = Some(bytes);
+        }
+    }
+
+    match (previous, current) {
+        (Some(previous), Some(current)) => Ok((previous, current)),
+        _ => Err(ApiError::bad_request(
+            "both 'previous' and 'current' PDF fields are required",
+        )),
+    }
 }
 
 async fn health() -> Json<HealthResponse> {
@@ -538,6 +609,7 @@ fn build_app(state: AppState) -> Router {
         .route("/api/v1/pdf/inspect", post(inspect_pdf))
         .route("/api/v1/pdf/geometry", post(extract_geometry))
         .route("/api/v1/pdf/text", post(extract_pdf_text))
+        .route("/api/v1/pdf/vector-diff", post(compare_vector_geometry))
         .route("/api/v1/projects", post(create_project).get(list_projects))
         .route(
             "/api/v1/projects/{project_id}/drawings",
@@ -548,7 +620,7 @@ fn build_app(state: AppState) -> Router {
             "/api/v1/drawings/{drawing_id}/revisions",
             post(upload_revision).get(list_revisions),
         )
-        .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 1024 * 1024))
+        .layer(DefaultBodyLimit::max(2 * MAX_UPLOAD_BYTES + 1024 * 1024))
         .with_state(state)
 }
 

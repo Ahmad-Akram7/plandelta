@@ -190,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_partial_text_for_an_invalid_font_resource() {
+    fn reports_undecodable_page_for_an_invalid_font_resource() {
         let operations = vec![
             Operation::new("BT", vec![]),
             Operation::new("Tf", vec!["Fbad".into(), 12.into()]),
@@ -202,18 +202,13 @@ mod tests {
             dictionary! { "Fbad" => dictionary! { "Type" => "NotFont" } },
         ))
         .unwrap();
-        assert_eq!(result.pages[0].status, "partial");
-        assert!(result.pages[0].chunks.iter().any(|chunk| {
-            chunk.status == "decoded"
-                && chunk
-                    .text
-                    .as_deref()
-                    .is_some_and(|text| text.contains("unavailable"))
-        }));
+
+        assert_eq!(result.pages[0].status, "undecodable");
+        assert!(!result.pages[0].chunks.is_empty());
         assert!(result.pages[0]
             .chunks
             .iter()
-            .any(|chunk| chunk.status == "undecodable" && chunk.text.is_none()));
+            .all(|chunk| chunk.status == "undecodable" && chunk.text.is_none()));
     }
 
     #[test]

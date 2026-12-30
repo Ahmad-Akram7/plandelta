@@ -61,6 +61,13 @@ ID, drawing ID, revision number, original filename, byte count, and
 `uploaded_unprocessed` status. Files are stored under a server-generated UUID
 filename; the supplied filename is never used as a path.
 
+## PDF inspection and geometry
+
+- `POST /api/v1/pdf/inspect`: page metadata and decoded content-stream operators.
+- `POST /api/v1/pdf/geometry`: extracted path geometry in a normalized page coordinate system.
+
+Both endpoints accept one multipart PDF field named `file`.
+
 ## Vector PDF inspection
 
 ```sh

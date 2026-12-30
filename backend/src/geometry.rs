@@ -4,7 +4,16 @@ use serde::Serialize;
 #[derive(Debug, Serialize)]
 pub struct GeometryDocument { pub page_count: usize, pub pages: Vec<GeometryPage> }
 #[derive(Debug, Serialize)]
-pub struct GeometryPage { pub page_number: u32, pub media_box: [f64;4], pub rotation_degrees: i64, pub paths: Vec<VectorPath> }
+pub struct GeometryPage {
+    pub page_number: u32,
+    pub media_box: [f64; 4],
+    pub crop_box: [f64; 4],
+    pub rotation_degrees: i64,
+    pub width: f64,
+    pub height: f64,
+    pub coordinate_system: &'static str,
+    pub paths: Vec<VectorPath>,
+}
 #[derive(Debug, Serialize)]
 pub struct VectorPath { pub segments: Vec<PathSegment>, pub paint_operator: String }
 #[derive(Debug, Serialize)]
@@ -26,10 +35,31 @@ pub fn extract(bytes:&[u8])->Result<GeometryDocument,String>{
  if pages.len()>500{return Err("PDF exceeds the 500-page limit".into())}
  let mut out=Vec::new();let mut count=0usize;
  for (n,id) in pages {
-  let mb=page_box(&doc,id)?;let rot=inherited(&doc,id,b"Rotate").ok().and_then(|v|num(&v)).unwrap_or(0.) as i64;
+  let mb = page_box(&doc, id, b"MediaBox")?;
+  let cb = page_box(&doc, id, b"CropBox").unwrap_or(mb);
+  let rot = inherited(&doc, id, b"Rotate").ok().and_then(|v| num(&v)).unwrap_or(0.0) as i64;
+  let normalized_rotation = rot.rem_euclid(360);
+  if ![0, 90, 180, 270].contains(&normalized_rotation) {
+      return Err(format!("page {n} has unsupported rotation {rot}; expected a multiple of 90 degrees"));
+  }
+  let page_matrix = page_space_matrix(cb, normalized_rotation);
+  let width = if normalized_rotation % 180 == 0 { cb[2] - cb[0] } else { cb[3] - cb[1] };
+  let height = if normalized_rotation % 180 == 0 { cb[3] - cb[1] } else { cb[2] - cb[0] };
+  if width <= 0.0 || height <= 0.0 {
+      return Err(format!("page {n} has invalid CropBox dimensions"));
+  }
   let content=doc.get_and_decode_page_content(id).map_err(|_|format!("could not decode page {n} content"))?;
   count+=content.operations.len();if count>100_000{return Err("PDF exceeds the 100000-operator limit".into())}
-  out.push(GeometryPage{page_number:n,media_box:mb,rotation_degrees:rot,paths:paths(&content.operations)?});
+  let mut extracted = paths(&content.operations)?;
+  for path in &mut extracted {
+      for segment in &mut path.segments { transform_segment(segment, page_matrix); }
+  }
+  out.push(GeometryPage {
+      page_number: n, media_box: mb, crop_box: cb,
+      rotation_degrees: normalized_rotation, width, height,
+      coordinate_system: "crop_box_top_left_points",
+      paths: extracted,
+  });
  }
  Ok(GeometryDocument{page_count:out.len(),pages:out})
 }
@@ -59,6 +89,27 @@ fn page_box(doc:&Document,id:(u32,u16))->Result<[f64;4],String>{
  let a=match o{Object::Array(a)if a.len()==4=>a,_=>return Err("invalid MediaBox".into())};
  let v:Vec<f64>=a.iter().map(num).collect::<Option<_>>().ok_or("invalid MediaBox")?;
  Ok([v[0],v[1],v[2],v[3]])
+}
+fn page_space_matrix(b: [f64; 4], rotation: i64) -> Matrix {
+ let [llx, lly, urx, ury] = b;
+ match rotation {
+  0 => Matrix([1.0, 0.0, 0.0, -1.0, -llx, ury]),
+  90 => Matrix([0.0, 1.0, 1.0, 0.0, -lly, -llx]),
+  180 => Matrix([-1.0, 0.0, 0.0, 1.0, urx, -lly]),
+  270 => Matrix([0.0, -1.0, -1.0, 0.0, ury, urx]),
+  _ => unreachable!("rotation is validated before use"),
+ }
+}
+fn transform_segment(segment: &mut PathSegment, matrix: Matrix) {
+ match segment {
+  PathSegment::MoveTo { x, y } | PathSegment::LineTo { x, y } => (*x, *y) = matrix.point(*x, *y),
+  PathSegment::CurveTo { x1, y1, x2, y2, x3, y3 } => {
+   (*x1, *y1) = matrix.point(*x1, *y1);
+   (*x2, *y2) = matrix.point(*x2, *y2);
+   (*x3, *y3) = matrix.point(*x3, *y3);
+  }
+  PathSegment::Close => {}
+ }
 }
 fn num(o:&Object)->Option<f64>{match o{Object::Integer(v)=>Some(*v as f64),Object::Real(v)=>Some(f64::from(*v)),_=>None}}
 #[cfg(test)]

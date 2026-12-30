@@ -4,10 +4,16 @@ PlanDelta is an evidence-backed construction drawing revision intelligence proje
 
 ## Current status
 
-The repository contains a React upload workspace connected to a Rust API backed by PostgreSQL, plus an isolated geometry benchmark. PDF intake, page-level text extraction, normalized vector-path extraction, calibrated path measurements, project BOQ item definitions, manually mapped revision takeoffs, and revision-to-revision quantity deltas are implemented. A local page-level visual comparison identifies candidate pixel-change regions and applies bounded translation, rotation, and uniform-scale registration. Saved visual comparisons remain browser-local. Authentication, tenant isolation, server-side visual review persistence, and automatic BOQ classification remain unimplemented. Explicit BOQ rate schedules and indicative revision cost deltas are available through the backend API.
+The repository contains a React/TypeScript workspace, a Rust/Axum API, PostgreSQL persistence, and an isolated geometry benchmark.
+
+Implemented capabilities include PDF intake and bounded text/vector extraction; page-level visual comparison with bounded translation, rotation, and uniform-scale registration; calibrated straight-path and eligible polygon measurements; manually mapped revision takeoffs; quantity deltas; explicit effective-dated BOQ rates and indicative cost deltas; organization-bound API-key authentication and organization-scoped project data; and server-persisted comparison sessions with append-only candidate review events.
+
+The PDF geometry inventory is intentionally partial. Form XObjects, clipping reconstruction, stroke semantics, text/symbol geometry, and curved-path measurement are not fully supported. Detected differences and calculated quantities remain review evidence, not engineering approval or certified quantities. Comparison audit records contain metadata and candidate geometry, not original PDFs or preview images. Browser-local comparison storage remains available separately.
+
+Production hardening includes streamed PDF uploads with a 25 MiB per-file limit, /health and database-backed /ready endpoints, request IDs, basic security headers, exact-origin CORS, and graceful shutdown. These controls do not replace HTTPS termination, managed secrets, rate limiting, malware scanning, backups, monitoring, or independent security testing. The repository includes a container build and production-oriented Compose template; an actual backend deployment still requires infrastructure and secrets.
 
 - [Frontend](frontend/README.md)
-- [Rust backend](backend/README.md)
+- [Rust backend and API operations](backend/README.md)
 - [Rust region-matching benchmark](experiments/rust-region-benchmark/README.md)
 
 ## Run locally
@@ -41,9 +47,21 @@ Open the Vite URL printed in the terminal. The development server proxies API re
 - Original drawings and comparison evidence must remain traceable.
 - Experimental components must not become production dependencies until they pass correctness, performance, and integration checks.
 
-## Planned application direction
+## Architecture
 
-TypeScript and React for the interface, Rust for the core backend and processing pipeline, and PostgreSQL for project and revision data. Python remains a reference and tooling option where it materially simplifies validation or interoperability.
+TypeScript and React provide the browser workspace, Rust provides the API and core PDF/geometry processing, and PostgreSQL stores organizations, projects, revisions, BOQ records, and comparison audit history. Python remains limited to reference tests and tooling where it materially simplifies validation or interoperability.
+
+## Container deployment
+
+Build and run the API and PostgreSQL using the production-oriented Compose template:
+
+```sh
+cp .env.production.example .env.production
+# Edit .env.production and provide unique secrets and the exact browser origin.
+docker compose --env-file .env.production -f compose.production.yaml up -d --build
+```
+
+The API is bound to host loopback by default so a host-level reverse proxy can terminate HTTPS. Configure the proxy to forward to 127.0.0.1:3000, preserve the Authorization header, and use a valid TLS certificate. Do not expose the database port publicly. Review the backend deployment requirements in backend/README.md before using real or confidential drawings.
 
 
 ### PDF geometry API

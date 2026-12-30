@@ -37,7 +37,7 @@ The service listens on `0.0.0.0:10000`, matching Render's default `PORT`. The ma
 
 ## 3. Connect the Vercel frontend
 
-In the Vercel project settings, add the frontend's API base URL variable after confirming its exact name in the frontend source/config. Set it to the Render service URL, without a trailing slash, then redeploy the frontend.
+In the Vercel project settings, add the frontend variable `VITE_API_BASE_URL` and set it to the Render service URL, without a trailing slash, then redeploy the frontend.
 
 Do not expose `DATABASE_URL`, `PLANDELTA_BOOTSTRAP_API_KEY`, or any object-storage credentials as `VITE_*` or other browser-visible variables. The bootstrap key is an administrator credential. Keep it server-side and use it only for initial organization provisioning.
 

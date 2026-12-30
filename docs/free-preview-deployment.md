@@ -33,7 +33,7 @@ Neon Free currently includes 1 GB Postgres storage, 100 CU-hours per project/mon
 5. Confirm the service plan is **Free** and region is **Singapore**. Do not upgrade or attach a paid disk.
 6. Wait for the deployment and the `/ready` health check to pass.
 
-The service listens on `0.0.0.0:10000`, matching Render's default `PORT`. The manifest sets the browser CORS origin to the existing Vercel production URL.
+The manifest explicitly sets `PORT=3000` and `PLANDELTA_BIND=0.0.0.0:3000`, matching the existing Docker image's fixed `/ready` health check on port 3000. Render allows overriding its default port with the `PORT` environment variable. The manifest sets the browser CORS origin to the existing Vercel production URL.
 
 ## 3. Connect the Vercel frontend
 

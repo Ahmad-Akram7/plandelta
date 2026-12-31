@@ -15,7 +15,7 @@ services:
       - key: PLANDELTA_BOOTSTRAP_API_KEY
         generateValue: true
       - key: PLANDELTA_ALLOWED_ORIGINS
-        value: https://plandelta.vercel.app
+        value: https://ahmad-akram7.github.io
       - key: PORT
         value: 3000
       - key: PLANDELTA_BIND

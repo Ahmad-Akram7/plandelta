@@ -4,7 +4,11 @@ This is a **preview deployment**, not a production configuration for confidentia
 
 ## Stack
 
-- Frontend: existing Vercel project, `https://plandelta.vercel.app`.
+- Frontend: GitHub Pages, `https://ahmad-akram7.github.io/plandelta/`, built and
+  deployed by `.github/workflows/pages.yml` on every push to `main`. Replaces
+  the earlier Vercel deployment, which hit Vercel's free-tier limit; GitHub
+  Pages has no comparable usage cap for a project this size and needs no
+  separate account.
 - API: Render Free Docker web service, Singapore region.
 - Database: Neon Free Postgres, preferably Singapore (`aws-ap-southeast-1`).
 - Object storage: Neon Object Storage is available on the Neon Free plan (5 GB/project), but the current Rust API still writes revision PDFs to its local upload directory. The S3-compatible storage adapter has **not** been implemented. Do not treat uploaded revisions as durable on Render Free.
@@ -35,9 +39,15 @@ Neon Free currently includes 1 GB Postgres storage, 100 CU-hours per project/mon
 
 The manifest explicitly sets `PORT=3000` and `PLANDELTA_BIND=0.0.0.0:3000`, matching the existing Docker image's fixed `/ready` health check on port 3000. Render allows overriding its default port with the `PORT` environment variable. The manifest sets the browser CORS origin to the existing Vercel production URL.
 
-## 3. Connect the Vercel frontend
+## 3. Connect the GitHub Pages frontend
 
-In the Vercel project settings, add the frontend variable `VITE_API_BASE_URL` and set it to the Render service URL, without a trailing slash, then redeploy the frontend.
+1. In the repository's Settings → Pages, set "Build and deployment" → Source to
+   **GitHub Actions** (one-time; needs no new account or payment method).
+2. In Settings → Secrets and variables → Actions → **Variables**, add
+   `VITE_API_BASE_URL` set to the Render service URL, with no trailing slash.
+3. Push to `main` (or re-run the "Deploy frontend to GitHub Pages" workflow
+   manually) to build and publish. The site is served at
+   `https://ahmad-akram7.github.io/plandelta/`.
 
 Do not expose `DATABASE_URL`, `PLANDELTA_BOOTSTRAP_API_KEY`, or any object-storage credentials as `VITE_*` or other browser-visible variables. The bootstrap key is an administrator credential. Keep it server-side and use it only for initial organization provisioning.
 
@@ -49,7 +59,7 @@ After deployment:
 - `GET https://<render-service>.onrender.com/ready` should return 200 only when Neon Postgres is reachable.
 - An unauthenticated `GET /api/v1/projects` should return 401.
 - A request with a valid organization bearer key should return 200 from `GET /api/v1/projects`.
-- Browser requests from `https://plandelta.vercel.app` should pass the configured CORS policy.
+- Browser requests from `https://ahmad-akram7.github.io` should pass the configured CORS policy.
 
 The first request after inactivity may take about a minute because the free API service has to wake up.
 
